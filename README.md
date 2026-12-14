@@ -119,7 +119,8 @@ can be fixed.
 To build the iPhone app yourself, see [BUILDING.md](BUILDING.md). In short:
 
 ```sh
-tools/fetch-external-sources.sh
+git clone --recurse-submodules https://github.com/olliemunday/Purplish.git
+cd Purplish
 apprt/ios/build.sh install
 ```
 

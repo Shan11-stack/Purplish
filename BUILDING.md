@@ -2,8 +2,8 @@
 
 This covers the iPhone and iPad app. The Mac app (`apprt/mac`) is not finished and is not covered here.
 
-Everything the build needs is in this repo. The only exception is third-party source code, which one script
-downloads at pinned versions. Builds write their output to `~/Developer/ios-*` folders. You can delete those
+Everything the build needs is in this repo or in its git submodules, which pin the third-party source code to
+exact commits. Builds write their output to `~/Developer/ios-*` folders. You can delete those
 folders at any time, and the next build makes them again.
 
 ## What you need
@@ -18,13 +18,23 @@ folders at any time, and the next build makes them again.
 - An Apple ID signed in to Xcode for signing. A free Personal Team works.
 - An iPhone or iPad on iOS 17.4 or later to run the app on, or iOS 16 for the TrollStore and jailbreak builds.
 
-## 1. Get the third-party sources
+## 1. Get the sources
+
+Clone with submodules:
+
+```sh
+git clone --recurse-submodules https://github.com/olliemunday/Purplish.git
+```
+
+Already cloned without them? Run the helper. It initialises just the three trees below, and dynarmic's four
+nested submodules the build uses (a plain `git submodule update --init --recursive` also works, and pulls a few
+extras):
 
 ```sh
 tools/fetch-external-sources.sh
 ```
 
-This initialises three git submodules in `external-sources/` (you can also clone with `--recursive`, though that pulls dynarmic's unused nested submodules too):
+The submodules in `external-sources/` are:
 
 | Tree | Source | Used for |
 |---|---|---|
@@ -32,7 +42,9 @@ This initialises three git submodules in `external-sources/` (you can also clone
 | `StikJIT` | [olliemunday/StikJIT](https://github.com/olliemunday/StikJIT) branch `purplish` ([StikDebug/StikJIT](https://github.com/StikDebug/StikJIT) `a9ccad9` plus a JIT page-bless fix) | The app's built-in JIT helper (optional: without it the app needs StikDebug for JIT) |
 | `speex` | [xiph/speex](https://github.com/xiph/speex) 1.2.1 | The Siri stand-in's audio decoder (optional) |
 
-The script is safe to re-run. `external-sources/` may also hold reference-only trees (xnu, libdispatch, libpthread); no build reads them.
+Changes to dynarmic, oaknut or StikJIT are made in their own repos. Commit and push there, then record the new
+commit here (`git add external-sources/<tree>`). The script is safe to re-run. `external-sources/` may also hold
+local reference-only trees (xnu, libdispatch, libpthread); git ignores them and no build reads them.
 
 ## 2. Build the app
 
