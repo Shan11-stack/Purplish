@@ -749,3 +749,21 @@ std::string ipa_check_min_os(const std::string& path, const std::string& os_vers
     return name + " needs iOS " + info.min_os + " or later. This iPhone runs iOS " + os_version + ".";
 }
 
+
+bool ipa_macho_armv6_only(const std::string& path) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    unsigned char h[8 + 20 * 8] = {0};
+    size_t n = fread(h, 1, sizeof h, f);
+    fclose(f);
+    if (n < 12) return false;
+    auto be = [&](int o) { return (uint32_t)h[o] << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]; };
+    auto le = [&](int o) { return (uint32_t)h[o] | h[o + 1] << 8 | h[o + 2] << 16 | (uint32_t)h[o + 3] << 24; };
+    if (be(0) == 0xcafebabe) {   // fat: armv7 slice present?
+        uint32_t cnt = be(4);
+        for (uint32_t i = 0; i < cnt && 8 + (i + 1) * 20 <= n; i++)
+            if (be(8 + i * 20) == 12 && be(12 + i * 20) == 9) return false;
+        return true;
+    }
+    return le(0) == 0xfeedface && le(4) == 12 && le(8) == 6;   // thin armv6
+}

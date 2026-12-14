@@ -315,6 +315,16 @@ static int store_install(const char* name) {
     void* pool = msg0(msg0(objc_getClass("NSAutoreleasePool"), "alloc"), "init");
     void* q = 0; void* dl = 0;
     const char* why = 0;
+    if (ios3) {
+        // Open the queue first: launchd starts itunesstored for it (~1.5 s on iOS 3), so it comes up while we fetch
+        // the manifest instead of after. Stop a running one first: same stale-daemon "Waiting..." as iOS 4.
+        int pid = proc_pid("itunesstored");
+        if (pid > 0) {
+            kill(pid, 15);
+            for (int k = 0; k < 50 && proc_pid("itunesstored") > 0; k++) usleep(100000);
+        }
+        q = ((void* (*)(void*, void*, int))objc_msgSend)(msg0(c_q, "alloc"), sel_registerName("initWithAssetTypes:"), 4);
+    }
     void* u = msg1(c_url, "URLWithString:", mkstr(0, url, 0x08000100));
     void* data = u ? msg1(c_data, "dataWithContentsOfURL:", u) : 0;
     CFTypeRef root = data ? plist(0, data, 0, 0, 0) : 0;
@@ -356,19 +366,17 @@ static int store_install(const char* name) {
             msg1(dl, "setAssets:", amake(0, one, 1, acb));
             msg1(dl, "setMetadata:", md);
         }
-        int pid = proc_pid("itunesstored");   // same stale-daemon "Waiting..." as iOS 4
-        if (pid > 0) {
-            kill(pid, 15);
-            for (int k = 0; k < 50 && proc_pid("itunesstored") > 0; k++) usleep(100000);
-        }
-        q = ((void* (*)(void*, void*, int))objc_msgSend)(msg0(c_q, "alloc"), sel_registerName("initWithAssetTypes:"), 4);
         char e0[8];
         manifest_base = -1;
         manifest_base = bid[0] ? manifest_failed(bid, e0, sizeof e0) : -1;
         if (!dl || !q) why = "no ISDownload";
         else {
             msg1(q, "addDownload:", dl);
-            msg0(c_q, "postTriggerDownloadNotifications");
+            // iOS 3.0 has no +postTriggerDownloadNotifications (unrecognized selector throws); there itunesstored
+            // starts the download on the add message itself.
+            if (((int (*)(void*, void*, void*))objc_msgSend)(c_q, sel_registerName("respondsToSelector:"),
+                                                              sel_registerName("postTriggerDownloadNotifications")) & 0xff)
+                msg0(c_q, "postTriggerDownloadNotifications");
         }
     } else {
         // iOS 5+: the metadata names the package and SSDownload is built from it. iOS 4 has neither
@@ -583,6 +591,11 @@ int main(void) {
         if (seen && time(0) - seen >= 8) break;
         usleep(500000);
     }
+    // Load the store frameworks now, while idle, not after an IPA lands: on iOS 3 (no shared cache) that load was
+    // most of the second before the placeholder icon showed. store_install's own dlopens then just find them.
+    dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", 1);
+    if (!dlopen("/System/Library/PrivateFrameworks/StoreServices.framework/StoreServices", 1))
+        dlopen("/System/Library/PrivateFrameworks/iTunesStore.framework/iTunesStore", 1);
     put_status("idle", 0, "", "ready");
 
     for (;;) {
@@ -598,7 +611,7 @@ int main(void) {
             }
             closedir(in);
         }
-        if (!name[0]) { usleep(1000000); continue; }
+        if (!name[0]) { usleep(250000); continue; }   // short: the wait shows as a delay before the icon
         char from[400], to[400];
         snprintf(from, sizeof from, DIRP "/inbox/%s", name);
         snprintf(to, sizeof to, DIRP "/work/%s", name);

@@ -27,4 +27,7 @@ xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdl
   -install_name /usr/lib/purplish/appcompat.dylib "$here/appcompat.c" -L"$here" -lSystem -lobjc -o "$out/appcompat.dylib"
 command -v ldid >/dev/null || { echo "build.sh: ldid not found (brew install ldid): appinstalld needs its entitlement" >&2; exit 1; }
 ldid -S"$here/appinstalld.entitlements" "$out/appinstalld"
+# armv6 too (iOS 3.0 on the 3G runs it): without com.apple.itunesstored.private, itunesstored ignores its
+# ISMessageAddDownload and the App Store path (placeholder icon + progress) never starts.
+ldid -S"$here/appinstalld.entitlements" "$out/appinstalld.armv6"
 ldid -S "$out/appcompat.dylib"

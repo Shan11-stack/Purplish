@@ -363,7 +363,8 @@ static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     NSBundle* b = NSBundle.mainBundle;
     // iPhone OS 1/2 (armv6): the armv6 builds (apprt/ios/guest/armv6fix.py).
     const ipsw::Firmware* fw = ipsw::known_firmware(profile_name());
-    bool v6 = fw && (fw->version[0] == '1' || fw->version[0] == '2') && fw->version[1] == '.';
+    bool v6 = (fw && (fw->version[0] == '1' || fw->version[0] == '2') && fw->version[1] == '.') ||
+              (fw && !strncmp(fw->version, "3.0", 3) && ipa_macho_armv6_only(pkg + "/rootfs/usr/sbin/syslogd"));   // also iOS 3.0 on the 3G
     NSString* inst = [b pathForResource:(v6 ? @"appinstalld-armv6" : @"appinstalld") ofType:@"guest"];
     NSString* wrap = [b pathForResource:(v6 ? @"syslogd-wrap-armv6" : @"syslogd-wrap") ofType:@"guest"];
     if (!inst || !wrap) { LOG("no IPA installer in this build: app installs are off"); return false; }
