@@ -654,6 +654,15 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
     /// The pointer is over the phone's screen and it takes touches (Real Size / Free, the phone shown).
     var touching: Bool { if case .screen = grab { return true }; return false }
     var swiping: Bool { if case .swipe = grab { return true }; return false }
+    /// A drag is turning the phone (Free).
+    var turning: Bool { if case .turn = grab { return true }; return false }
+    /// On the phone's body in Free, where a drag turns it: not the lit screen, not a button.
+    func turnableAt(_ view: SCNView, _ p: CGPoint) -> Bool {
+        guard mode == .free, !overButton(view, p),
+              let h = view.hitTest(p, options: [.searchMode: SCNHitTestSearchMode.closest.rawValue, .categoryBitMask: 1]).first
+        else { return false }
+        return h.node.name != "display"
+    }
     /// Over a button that presses (Home, Sleep/Wake, volume) while the phone is up.
     func overButton(_ view: SCNView, _ p: CGPoint) -> Bool {
         guard mode == .real || mode == .free else { return false }
@@ -1943,7 +1952,7 @@ final class Phone3DSCNView: SCNView {
         let (p, q) = pts(e)
         ctl?.down(self, hit: p, at: q, taps: e.clickCount)
         if ctl?.touching == true { TouchCursor.press(true) }
-        else if ctl?.swiping == true { NSCursor.closedHand.set() }
+        else if ctl?.swiping == true || ctl?.turning == true { NSCursor.closedHand.set() }
         else if ctl?.untouched == true, window?.isMovableByWindowBackground == true {
             if ctl?.grabbable(self, p) == true { NSCursor.closedHand.set() }
             window?.performDrag(with: e)   // returns on release
@@ -1974,12 +1983,14 @@ final class Phone3DSCNView: SCNView {
         }
         (ctl?.overScreen(self, p) == true ? TouchCursor.current
             : ctl?.overButton(self, p) == true ? NSCursor.pointingHand
+            : ctl?.turnableAt(self, p) == true ? NSCursor.openHand   // Free: a drag turns it
             : ctl.map { $0.grabbable(self, p) && window?.isMovableByWindowBackground == true } == true ? NSCursor.openHand
             : NSCursor.arrow).set()
     }
     override func mouseDragged(with e: NSEvent) {
         let (p, q) = pts(e); ctl?.moved(self, hit: p, at: q)
-        if ctl?.touching == true { TouchCursor.current.set() } else if ctl?.swiping == true { NSCursor.closedHand.set() }
+        if ctl?.touching == true { TouchCursor.current.set() }
+        else if ctl?.swiping == true || ctl?.turning == true { NSCursor.closedHand.set() }
     }
     override func mouseUp(with e: NSEvent) {
         let was = ctl?.touching == true
