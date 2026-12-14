@@ -1,0 +1,7 @@
+iPod touch (2nd generation, A1288) model: built from scratch for Purplish (model/build.py). No third-party 3D model was used.
+"Apple logo black.svg" (https://commons.wikimedia.org/wiki/File:Apple_logo_black.svg), Wikimedia Commons, public domain (simple geometry; trademark of Apple Inc.). Used for the engraved Apple logo on the back (logos/apple_logo.svg).
+"IPodTouchLogo.svg" (https://commons.wikimedia.org/wiki/File:IPodTouchLogo.svg), Wikimedia Commons, public domain (text logo; trademark of Apple Inc.). The "iPod" letters are used for the engraved wordmark on the back (logos/ipod_touch_logotype.svg).
+Inter typeface (https://rsms.me/inter/), Copyright (c) The Inter Project Authors, SIL Open Font License 1.1. Used for the small text on the back (capacity, "Designed by Apple in California ...", model and ID line, C-tick code); the build reads the copy that ships inside Blender (datafiles/fonts/Inter.woff2), and only the resulting outlines are in the model. The real device uses Apple's Myriad.
+Regulatory marks on the back (FCC, crossed-out bin, C-tick, CE, alert sign) are simplified line drawings made in build.py; they are shown only to depict the real device.
+Apple, the Apple logo and iPod touch are trademarks of Apple Inc. The logos are shown only to depict the real device.
+Dimensions were read from Apple's published dimensional drawing for accessory makers; the drawing itself is not included.

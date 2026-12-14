@@ -10,9 +10,17 @@ enum Route: Hashable { case interface, graphics, jit, storage }
 /// real: the 3D model at real size, resting at the bottom (as the drawn phone was), bezels trimmed on a short host;
 /// free: the 3D model centred, turned and zoomed by hand; adaptive: the screen fills the width (2D, no model).
 enum DisplayMode: String, CaseIterable {
-    case fit, real, free, adaptive
-    var title: String { ["Best Fit", "Real Size", "Free", "Adaptive"][Self.allCases.firstIndex(of: self)!] }
-    var symbol: String { ["arrow.down.right.and.arrow.up.left", "iphone", "rotate.3d", "arrow.up.left.and.arrow.down.right"][Self.allCases.firstIndex(of: self)!] }
+    case fit, real, free, adaptive, ar
+    var title: String { ["Best Fit", "Real Size", "Free", "Adaptive", "AR"][Self.allCases.firstIndex(of: self)!] }
+    var symbol: String { ["arrow.down.right.and.arrow.up.left", "iphone", "rotate.3d", "arrow.up.left.and.arrow.down.right", "arkit"][Self.allCases.firstIndex(of: self)!] }
+    /// AR (the phone on a real surface through the camera): iPhone and iPad hosts with world tracking.
+    static var arAvailable: Bool {
+#if os(iOS)
+        return ARPhone3DView.supported
+#else
+        return false
+#endif
+    }
 }
 
 /// Where the volume and Sleep/Wake buttons go. Adaptive on an iPhone or iPad: beside the Home button, or hidden
@@ -351,7 +359,7 @@ final class EmuModel: ObservableObject {
     }
     private static func savedDisplayMode() -> DisplayMode {
         let d = UserDefaults.standard
-        if let s = d.string(forKey: "displayMode"), let m = DisplayMode(rawValue: s) { return m }
+        if let s = d.string(forKey: "displayMode"), let m = DisplayMode(rawValue: s) { return m == .ar ? .fit : m }   // AR: never at launch (camera)
         return d.bool(forKey: "adaptiveScreen") ? .adaptive : d.bool(forKey: "phone3D") ? .free : .fit   // older settings
     }
     /// Release order (picker left to right). The default device is `defaultProfile` (iPhone 4), not devices[0].

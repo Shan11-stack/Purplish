@@ -1,0 +1,3 @@
+studio.exr: Poly Haven "studio_small_01" (Greg Zaal), CC0, 1K, as bundled with Blender 5.2 (datafiles/studiolights/world),
+re-saved by Blender as 16-bit half float ZIP-compressed EXR (macOS ImageIO cannot read the original DWAB compression).
+Used as the 3D stage lighting environment when PURPLISH_3D_HDR=1 (ui/Sources/Light3D.swift).

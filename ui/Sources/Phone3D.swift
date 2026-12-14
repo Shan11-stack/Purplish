@@ -1,5 +1,6 @@
 import SwiftUI
 import SceneKit
+import simd
 import Metal
 import CoreImage
 import UniformTypeIdentifiers
@@ -7,6 +8,7 @@ import UniformTypeIdentifiers
 import AppKit
 #else
 import UIKit
+import ARKit
 #endif
 
 // The 3D stage: the device as a 3D model (3d/<model>/<model>.usdz, exported from 3d/<model>/<model>.blend) for the startup picker and
@@ -42,6 +44,13 @@ struct Stage3DView: View {
     @State private var panelIn = true         // picker panel up; down (off the bottom) while the intro plays
 
     private var restoring: Bool { m.phase == .installing || m.phase == .priming || m.restoreFull }
+    /// AR mode (iOS): the running phone on a real surface (ARPhone3DView).
+    private var arOn: Bool { m.showPhone && m.displayMode == .ar && DisplayMode.arAvailable }
+#if os(iOS)
+    private var arAgain: Notification.Name { ARPhone3DView.placeAgain }
+#else
+    private var arAgain: Notification.Name { Notification.Name("unused") }
+#endif
     private var mode: StageMode { !m.showPhone ? (restoring ? .restore : .picker) : m.displayMode == .free ? .free : .real }
     /// Mac: the running phone's quarter turns (the picker and restore stay upright).
     private var roll: Int { PhoneView.tight && mode == .real ? m.rotation : 0 }
@@ -74,7 +83,8 @@ struct Stage3DView: View {
                              swipe: mode == .picker && m.canSwitchDevice ? { m.switchDevice(by: $0) } : nil,
                              neighbors: neighbors(safeWidth: g.size.width, W: W, H: H, ins: ins),
                              preload: mode == .picker ? preloadModels : [],
-                             active: active, silent: m.silent, clear: clearStage, roll: roll)
+                             active: active, silent: m.silent, clear: clearStage, roll: roll, ar: arOn)
+                    .id(arOn)   // AR is another view (ARSCNView): a fresh stage, made and torn down with it
                     .frame(width: W, height: H)
                 if mode == .picker {
                     VStack {
@@ -91,6 +101,20 @@ struct Stage3DView: View {
                     .offset(x: PlatformInfo.isMac ? target.midX - W / 2 : 0)
                     .transition(.opacity)
                 } else if mode != .restore {
+                    if arOn {
+                        VStack(spacing: 8) {
+                            Button { NotificationCenter.default.post(name: arAgain, object: nil) } label: {
+                                Label("Place Again", systemImage: "arrow.down.to.line")
+                                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8)
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.white)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            Text("Tap a surface to put it down · Drag the body to move · Pinch to resize · Twist to turn")
+                                .font(.caption).foregroundStyle(.white.opacity(0.75)).shadow(radius: 2)
+                                .multilineTextAlignment(.center).padding(.horizontal, 24)
+                        }
+                        .frame(width: W, height: H - max(ins.bottom, 10), alignment: .bottom)
+                    }
                     if mode == .free {
                         Text(PlatformInfo.isMac ? "Drag to turn · Scroll to zoom · Double-click to reset"
                                                 : "Drag to turn · Pinch to zoom · Double-tap to reset")
@@ -555,7 +579,11 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         cameraNode.camera!.fieldOfView = Phone3DController.fov
         cameraNode.camera!.zNear = 0.1
         cameraNode.camera!.zFar = 400
-        cameraNode.camera!.wantsHDR = false
+        cameraNode.camera!.wantsHDR = Light3D.hdr
+        if Light3D.hdr {
+            cameraNode.camera!.wantsExposureAdaptation = false
+            cameraNode.camera!.exposureOffset = Light3D.envValue("PURPLISH_3D_EXPOSURE", 0)
+        }
         scene.rootNode.addChildNode(cameraNode)      // at the origin, looking down -Z
         scene.rootNode.addChildNode(place)
         place.addChildNode(tiltN)
@@ -622,7 +650,6 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
 #if os(macOS)
     /// The pointer is over the phone's screen and it takes touches (Real Size / Free, the phone shown).
     var touching: Bool { if case .screen = grab { return true }; return false }
-    var untouched: Bool { if case .none = grab { return true }; return false }   // nothing took the click   // a finger is down on the screen (pressed cursor)
     var swiping: Bool { if case .swipe = grab { return true }; return false }
     /// Over a button that presses (Home, Sleep/Wake, volume) while the phone is up.
     func overButton(_ view: SCNView, _ p: CGPoint) -> Bool {
@@ -686,7 +713,9 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             d.diffuse.minificationFilter = .linear
             d.diffuse.mipFilter = .linear
             // The screen image goes to the LCD shader's own texture (Phone3DController.show), not diffuse.
-            d.shaderModifiers = [.geometry: Phone3DController.lcdGeometry, .surface: Phone3DController.lcdSurface]
+            // A/B switch (purplish.env): PURPLISH_3D_LCD=0 draws the screen texture plain, without the LCD pixel simulation.
+            let lcd = ProcessInfo.processInfo.environment["PURPLISH_3D_LCD"] != "0"
+            d.shaderModifiers = [.geometry: Phone3DController.lcdGeometry, .surface: lcd ? Phone3DController.lcdSurface : Phone3DController.lcdSurfacePlain]
             d.setValue(SCNMaterialProperty(contents: Phone3DController.blackImage(PhoneSpec.current.screenPx) as Any), forKey: "lcdTex")
             display = d
         }
@@ -701,6 +730,20 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             m.diffuse.contents = PlatformColor.black
             m.metalness.contents = 0.0
             m.roughness.contents = 0.0
+            if Light3D.hdr, let env = Light3D.screenReflection ?? Light3D.equirect {
+                // HDR: SceneKit lights PBR materials from its own small prefiltered copy of the environment, so a mirror
+                // showed it as a soft, blocky blob (user report, picker tilt). `reflective` samples the image itself at
+                // full size; Fresnel keeps it faint face-on and stronger at grazing angles, as glass does.
+                m.lightingModel = .constant
+                m.reflective.contents = env
+                // An off LCD is dark grey, not black: a faint floor (user: screen area far too dark). It also lifts the
+                // live screen's blacks a little, as a real LCD's are.
+                // Grey + float intensity: a tiny grey colour alone snaps to 0 or 3/255 (8-bit), too coarse.
+                m.emission.contents = PlatformColor(white: 0.5, alpha: 1)
+                m.emission.intensity = CGFloat(Light3D.envValue("PURPLISH_3D_SCREEN_FLOOR", 0.004))
+                m.reflective.intensity = Light3D.envValue("PURPLISH_3D_REFL", 1.0)   // screen ~0.8x the bezel: faintly visible, as in life
+                m.fresnelExponent = Light3D.envValue("PURPLISH_3D_FRESNEL", 1.5)
+            }
             m.blendMode = .add
             m.writesToDepthBuffer = false
             m.isDoubleSided = false   // the 3GS glass is a slab: both faces would add the reflection twice
@@ -728,6 +771,10 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
                 c.ambientOcclusion.contents = nil
                 c.selfIllumination.contents = nil
                 c.emission.contents = PlatformColor.black
+                if Light3D.hdr {   // HDR lighting made the black glass read grey (user); dim its reflection only
+                    let k = CGFloat(Light3D.envValue("PURPLISH_3D_BEZEL", 1.0))
+                    c.multiply.contents = PlatformColor(white: k, alpha: 1)
+                }
                 return c
             }
         }
@@ -747,6 +794,23 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         }
         // One Home button on the older models: flush rim, shallow dish, glyph at real size (HomeButton3D.swift). Models
         // without a fit (iPhone 4 / 4S / 5 / 5s colourways) keep their own detailed button (4 / 5: dish + glyph, 5s: Touch ID ring).
+        // White Home buttons (iPhone 5 white, 5s): the grey glyph (linear 0.56) and the white face both clip to
+        // white under the HDR lights (2.8x), so the glyph vanished (user). Darken the glyph there only.
+        if Light3D.hdr, let hb = geometryNode(phone, "home_button"), let mats = hb.geometry?.materials {
+            func lum(_ m: SCNMaterial?) -> CGFloat {
+                guard let c = m?.diffuse.contents as? PlatformColor,
+                      let k = c.cgColor.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?
+                        .components, k.count >= 3 else { return 0 }
+                return 0.2126 * k[0] + 0.7152 * k[1] + 0.0722 * k[2]
+            }
+            let face = mats.first { ($0.name ?? "").contains("home_face") }
+            if lum(face) > 0.6 {
+                for g in mats where (g.name ?? "").contains("home_glyph") {
+                    let k = CGFloat(Light3D.envValue("PURPLISH_3D_GLYPH", 0.45))
+                    g.diffuse.contents = PlatformColor(white: k, alpha: 1)
+                }
+            }
+        }
         if let fit = HomeButton3D.fits[name], let hb = geometryNode(phone, "home_button") {
             HomeButton3D.apply(fit, to: hb, in: phone)
         }
@@ -760,20 +824,31 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         return (phone, display, keys)
     }
 
+    private let keyLight = SCNNode()
     private func lights() {
         // Soft studio environment for the steel band and glass reflections: bright top, dark floor.
-        scene.lightingEnvironment.contents = Light3D.studio()
-        scene.lightingEnvironment.intensity = 1.4
-        let key = SCNNode()
+        if Light3D.hdr, let url = Light3D.hdri() {
+            // Own cube map, opt-in (PURPLISH_3D_CUBE=<face px>): unverified, its orientation does not yet match
+            // SceneKit's own equirect mapping (the stage came out darker). Default: SceneKit converts the file.
+            let cube = (Int(ProcessInfo.processInfo.environment["PURPLISH_3D_CUBE"] ?? "") ?? 0) > 0 ? Light3D.hdriCube() : nil
+            scene.lightingEnvironment.contents = cube ?? Light3D.equirect ?? url
+            // Brightness goes in the lights, not the camera: camera exposure scaled the unlit screen too (+1.5 stops
+            // made it 2.8x, blown out). 2.8 = the +1.5 stops the stage was tuned at.
+            scene.lightingEnvironment.intensity = Light3D.envValue("PURPLISH_3D_ENV", 2.0)
+        } else {
+            scene.lightingEnvironment.contents = Light3D.studio()
+            scene.lightingEnvironment.intensity = 1.4
+        }
+        let key = keyLight
         key.light = SCNLight()
         key.light!.type = .directional
-        key.light!.intensity = 900
+        key.light!.intensity = Light3D.hdr ? 900 * Light3D.envValue("PURPLISH_3D_KEY", 2.0) : 900
         key.eulerAngles = SCNVector3(-0.6, 0.5, 0)
         scene.rootNode.addChildNode(key)
         let fill = SCNNode()
         fill.light = SCNLight()
         fill.light!.type = .ambient
-        fill.light!.intensity = 120
+        fill.light!.intensity = Light3D.hdr ? Light3D.envValue("PURPLISH_3D_FILL", 0) : 120   // HDR: the HDRI is the fill
         scene.rootNode.addChildNode(fill)
     }
 
@@ -792,6 +867,9 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
     /// glide there; resizes and zoom jump.
     func layout(mode newMode: StageMode, target t: CGRect, size s: CGSize, roll: Int = 0) {
         guard s.width > 0, s.height > 0, t.height > 0 else { return }
+#if os(iOS)
+        if ar { mode = newMode; target = t; size = s; return }   // AR: placed on a real surface (arPlace), not by the view
+#endif
         let turned = roll != self.roll && mode != nil
         self.roll = roll
         let changed = mode != nil && newMode != mode
@@ -870,6 +948,12 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         idle.removeAllActions()
         let a = SCNAction.rotateTo(x: 0, y: 0, z: 0, duration: t, usesShortestUnitArc: true); a.timingMode = .easeInEaseOut
         idle.runAction(a)
+    }
+
+    /// Render checks only (PURPLISH_3D_SNAP_TURN): sets the user rotation as a drag would.
+    func debugTurn(pitch p: CGFloat, yaw y: CGFloat) {
+        pitch = p; yaw = y
+        turn.removeAllActions(); turn.eulerAngles = SCNVector3(p, y, 0)
     }
 
     private func straighten(_ t: TimeInterval) {
@@ -1172,6 +1256,15 @@ float2 lcdUV;
 #pragma body
 out.lcdUV = _geometry.texcoords[0];
 """
+    static let lcdSurfacePlain = """
+#pragma arguments
+texture2d<float, access::sample> lcdTex;
+float2 lcdPx;
+#pragma body
+constexpr sampler lcdSmp(coord::normalized, filter::linear, address::clamp_to_edge);
+float2 ts = float2(lcdTex.get_width(), lcdTex.get_height());
+_surface.diffuse = float4(ts.x >= 64.0 ? saturate(lcdTex.sample(lcdSmp, in.lcdUV).rgb) : float3(0.0), 1.0);
+"""
     static let lcdSurface = """
 #pragma arguments
 texture2d<float, access::sample> lcdTex;
@@ -1393,6 +1486,83 @@ _surface.diffuse = float4(saturate(c * mix(float3(1.0), m, ks) * mix(1.0, mv, kr
 #endif
     }
 
+#if os(iOS)
+    // MARK: AR (ARPhone3DView): the phone lies screen-up on a real surface at real size (1 model unit = 23.71 mm).
+
+    var ar = false
+    private(set) var arPlaced = false
+    private var arScale: Float = 1                 // x real size (pinch)
+    private var arYaw: Float = 0                   // turn about the surface normal (twist)
+    private var arAt = simd_float4x4(1)            // the surface point (world), its normal up
+    private let arShadow = SCNNode()
+    static let metresPerUnit: Float = 0.02371
+
+    /// Sets the stage up for AR: no intro, no camera of its own (ARKit's), a shadow on the surface under the phone.
+    func arSetup() {
+        ar = true
+        settle()
+        stopIdle(0.01); straighten(0.01)
+        place.isHidden = true
+        let plane = SCNPlane(width: 12, height: 12)    // model units, ~28 cm: catches the phone's shadow
+        let m = SCNMaterial()
+        m.lightingModel = .shadowOnly
+        m.writesToDepthBuffer = false
+        plane.materials = [m]
+        arShadow.geometry = plane
+        arShadow.eulerAngles.x = -.pi / 2
+        arShadow.castsShadow = false
+        arShadow.renderingOrder = -1
+        if let l = keyLight.light {
+            l.castsShadow = true
+            l.shadowMode = .deferred
+            l.shadowColor = UIColor(white: 0, alpha: 0.45)
+            l.shadowRadius = 6
+            l.shadowSampleCount = 8
+            l.orthographicScale = 8
+            l.automaticallyAdjustsShadowProjection = true
+        }
+        keyLight.eulerAngles = SCNVector3(-1.15, 0.4, 0)   // high, so the shadow sits close under the phone
+    }
+
+    /// Puts the phone on the surface point `t` (a raycast result's world transform).
+    func arPlace(_ t: simd_float4x4) {
+        arAt = t
+        arPlaced = true
+        if place.isHidden {
+            place.isHidden = false
+            place.opacity = 0
+            place.runAction(.fadeIn(duration: 0.25))
+        }
+        arApply()
+    }
+
+    /// Moves the phone along the surface to `t` (drag), keeping its turn and size.
+    func arMove(_ t: simd_float4x4) { guard arPlaced else { return }; arAt.columns.3 = t.columns.3; arApply() }
+    func arZoom(_ by: CGFloat) { arScale = max(0.5, min(10, arScale * Float(by))); arApply() }
+    func arTurn(_ by: CGFloat) { arYaw -= Float(by); arApply() }
+    func arReset() { arScale = 1; arYaw = 0; arPlaced = false; place.isHidden = true }
+    var arSurfacePoint: simd_float3 { simd_float3(arAt.columns.3.x, arAt.columns.3.y, arAt.columns.3.z) }
+
+    private func arApply() {
+        let k = Phone3DController.metresPerUnit * arScale
+        // Lying flat, screen up: the model stands +Y with its face +Z, so a quarter turn about X puts the face up; its back
+        // (lowest model Z) then rests on the surface.
+        let (lo, _) = turn.boundingBox
+        let lift = -Float(lo.z) * k
+        let up = simd_float3(0, 1, 0)
+        var m = simd_float4x4(1)
+        m = simd_mul(m, simd_float4x4(simd_quatf(angle: arYaw, axis: up)))
+        m = simd_mul(m, simd_float4x4(simd_quatf(angle: -.pi / 2, axis: simd_float3(1, 0, 0))))
+        m = simd_mul(m, simd_float4x4(diagonal: simd_float4(k, k, k, 1)))
+        let p = arSurfacePoint
+        m.columns.3 = simd_float4(p.x, p.y + lift, p.z, 1)
+        place.simdTransform = m
+        if arShadow.parent == nil { scene.rootNode.addChildNode(arShadow) }
+        arShadow.simdPosition = simd_float3(p.x, p.y + 0.0005, p.z)
+        arShadow.simdScale = simd_float3(repeating: k)
+    }
+#endif
+
     // MARK: input (view points; y grows downward in `q` for both platforms, see Phone3DSCNView)
 
     private var turnable: Bool { mode == .free || (mode == .restore && !PhoneView.tight) }   // Mac window: no room to turn
@@ -1548,6 +1718,8 @@ _surface.diffuse = float4(saturate(c * mix(float3(1.0), m, ks) * mix(1.0, mv, kr
         place.position = position()
     }
 
+    /// Nothing took the press (not the screen, a button or a turn): AR moves the phone with it.
+    var untouched: Bool { if case .none = grab { return true }; return false }
     /// The display is grabbed: the first finger went down on it (iOS: more fingers then join through screen()).
     var onScreen: Bool { if case .screen = grab { return true }; return false }
     /// The first finger lifted inside screen(), which already sent its end.
@@ -1796,6 +1968,7 @@ struct Phone3DScene: NSViewRepresentable {
     var silent = false           // ring/silent switch: models with a mute_switch node show it (iPhone 5 / 5s)
     var clear = false            // Mac device window: no backdrop, the window shows through around the model
     var roll = 0                 // Mac: quarter turns (EmuModel.rotation)
+    var ar = false               // iOS only
     func makeCoordinator() -> Phone3DController { Phone3DController(backend: backend) }
     func makeNSView(context: Context) -> SCNView {
         let v = Phone3DSCNView(frame: .zero, options: nil)
@@ -1884,17 +2057,144 @@ struct Phone3DScene: UIViewRepresentable {
     var silent = false           // ring/silent switch: models with a mute_switch node show it (iPhone 5 / 5s)
     var clear = false            // Mac device window only
     var roll = 0                 // Mac only (the iPhone host turns itself)
+    var ar = false               // AR mode: ARPhone3DView (camera, real surfaces); set once, the stage remakes on change (.id)
     func makeCoordinator() -> Phone3DController { Phone3DController(backend: backend) }
     func makeUIView(context: Context) -> SCNView {
+        if ar {
+            let v = ARPhone3DView(frame: .zero, options: nil)
+            v.setUp(context.coordinator)
+            return v
+        }
         let v = Phone3DSCNView(frame: .zero, options: nil)
         configure(v, context.coordinator)
         return v
     }
+    static func dismantleUIView(_ v: SCNView, coordinator: Phone3DController) { (v as? ARSCNView)?.session.pause() }
     func updateUIView(_ v: SCNView, context: Context) {
         context.coordinator.stUpdates += 1   // PURPLISH_3D_STATS: SwiftUI updates per 5 s
-        update(context.coordinator, self); setActive(v, active); setRate(v, mode)
+        update(context.coordinator, self)
+        if !ar { setActive(v, active); setRate(v, mode) }
         v.isUserInteractionEnabled = active
     }
+}
+
+extension Phone3DController: ARSCNViewDelegate {}
+
+/// AR mode: the phone at real size on a real surface, seen through the camera. Tap a surface to put it down. On it: the
+/// screen takes touches (multitouch) and the buttons press, as in the 3D stage; a drag on the body slides it along the
+/// surface; pinch (off the screen) sizes it, 0.5x to 10x; a two-finger twist turns it.
+final class ARPhone3DView: ARSCNView, UIGestureRecognizerDelegate {
+    weak var ctl: Phone3DController?
+    private var finger: UITouch?
+    private var onDisplay = Set<UITouch>()
+    private var moving: (dx: simd_float3, ok: Bool)?   // body drag: offset from the touched surface point to the phone
+    private let coach = ARCoachingOverlayView()
+    static var supported: Bool { ARWorldTrackingConfiguration.isSupported }
+
+    func setUp(_ c: Phone3DController) {
+        ctl = c
+        c.arSetup()
+        antialiasingMode = .multisampling2X
+        scene = c.scene
+        delegate = c
+        rendersContinuously = true
+        automaticallyUpdatesLighting = true
+        rendersCameraGrain = true
+        rendersMotionBlur = false
+        isMultipleTouchEnabled = true
+        let cfg = ARWorldTrackingConfiguration()
+        cfg.planeDetection = [.horizontal, .vertical]
+        cfg.environmentTexturing = .automatic
+        cfg.isLightEstimationEnabled = true
+        session.run(cfg)
+        coach.session = session
+        coach.goal = .anyPlane
+        coach.activatesAutomatically = true
+        coach.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(coach)
+        NSLayoutConstraint.activate([coach.leadingAnchor.constraint(equalTo: leadingAnchor), coach.trailingAnchor.constraint(equalTo: trailingAnchor),
+                                     coach.topAnchor.constraint(equalTo: topAnchor), coach.bottomAnchor.constraint(equalTo: bottomAnchor)])
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinch(_:)))
+        let twist = UIRotationGestureRecognizer(target: self, action: #selector(twist(_:)))
+        for g in [pinch, twist] as [UIGestureRecognizer] {
+            g.delaysTouchesEnded = false
+            g.delegate = self
+            addGestureRecognizer(g)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(again), name: ARPhone3DView.placeAgain, object: nil)
+    }
+    static let placeAgain = Notification.Name("ARPhone3DView.placeAgain")
+    @objc private func again() { ctl?.arReset() }
+
+    @objc private func pinch(_ g: UIPinchGestureRecognizer) { ctl?.arZoom(g.scale); g.scale = 1 }
+    @objc private func twist(_ g: UIRotationGestureRecognizer) { ctl?.arTurn(g.rotation); g.rotation = 0 }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { onDisplay.isEmpty && ctl?.arPlaced == true }
+
+    /// The real surface under a view point (detected planes first, then ARKit's estimate).
+    private func surface(_ p: CGPoint) -> simd_float4x4? {
+        for t in [ARRaycastQuery.Target.existingPlaneGeometry, .estimatedPlane] {
+            if let q = raycastQuery(from: p, allowing: t, alignment: .horizontal), let r = session.raycast(q).first { return r.worldTransform }
+        }
+        return nil
+    }
+    private func onPhone(_ p: CGPoint) -> Bool {
+        hitTest(p, options: [.searchMode: SCNHitTestSearchMode.closest.rawValue, .categoryBitMask: 1, .ignoreHiddenNodes: true]).first != nil
+    }
+
+    private static func id(_ f: UITouch) -> UInt64 { UInt64(UInt(bitPattern: Unmanaged.passUnretained(f).toOpaque())) }
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent?) {
+        guard let ctl else { return }
+        if !ctl.arPlaced {   // not down yet: a tap on a surface puts it there
+            if let f = t.first, let s = surface(f.location(in: self)) { ctl.arPlace(s); Haptic.light() }
+            return
+        }
+        var more: [(id: UInt64, p: CGPoint, phase: Int)] = []
+        for f in t {
+            let p = f.location(in: self)
+            if finger == nil && onDisplay.isEmpty {
+                finger = f
+                ctl.down(self, hit: p, at: p, taps: f.tapCount, id: Self.id(f))
+                if ctl.onScreen { onDisplay.insert(f) }
+                else if ctl.untouched, onPhone(p), let s = surface(p) {   // the body: slide it
+                    let a = ctl.arSurfacePoint
+                    moving = (a - simd_float3(s.columns.3.x, s.columns.3.y, s.columns.3.z), true)
+                }
+            } else if !onDisplay.isEmpty {
+                onDisplay.insert(f)
+                more.append((Self.id(f), p, 0))
+            } else if moving != nil { moving = nil }   // a second finger: pinch/twist, not a slide
+        }
+        if !more.isEmpty { ctl.screen(self, more) }
+    }
+    override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) {
+        guard let ctl else { return }
+        let s = t.filter { onDisplay.contains($0) }
+        if !s.isEmpty { ctl.screen(self, s.map { (Self.id($0), $0.location(in: self), 1) }) }
+        guard let f = finger, t.contains(f), !onDisplay.contains(f) else { return }
+        let p = f.location(in: self)
+        if let m = moving, let w = surface(p) {
+            var n = w
+            let q = simd_float3(w.columns.3.x, w.columns.3.y, w.columns.3.z) + m.dx
+            n.columns.3 = simd_float4(q.x, q.y, q.z, 1)
+            ctl.arMove(n)
+        } else {
+            ctl.moved(self, hit: p, at: p)
+        }
+    }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) {
+        guard let ctl else { return }
+        let s = t.filter { onDisplay.contains($0) }
+        if !s.isEmpty {
+            ctl.screen(self, s.map { (Self.id($0), $0.location(in: self), 2) })
+            onDisplay.subtract(s)
+        }
+        guard let f = finger, t.contains(f) else { return }
+        if s.contains(f) { ctl.screenDone() } else { ctl.up(self, hit: f.location(in: self)) }
+        finger = nil
+        moving = nil
+    }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { touchesEnded(t, with: e) }
 }
 #endif
 
@@ -1933,6 +2233,21 @@ private func configure(_ v: Phone3DSCNView, _ c: Phone3DController) {
     v.antialiasingMode = .multisampling2X
     // A/B switches (purplish.env): PURPLISH_3D_AA=0/2/4, PURPLISH_3D_SCALE=<pixels per point>.
     let env = ProcessInfo.processInfo.environment
+#if os(macOS)
+    if Light3D.hdr { v.antialiasingMode = .multisampling4X }
+    // PURPLISH_3D_SNAP=<png path>: write one frame of the 3D view 8 s after launch (render A/B checks).
+    if let snap = env["PURPLISH_3D_SNAP"] {
+        // PURPLISH_3D_SNAP_TURN=<pitch>,<yaw> (radians): turn the phone first, e.g. towards the light.
+        if let t = env["PURPLISH_3D_SNAP_TURN"]?.split(separator: ",").compactMap({ Double($0) }), t.count == 2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { c.debugTurn(pitch: CGFloat(t[0]), yaw: CGFloat(t[1])) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak v] in
+            guard let v, let tiff = v.snapshot().tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else { return }
+            try? png.write(to: URL(fileURLWithPath: snap))
+        }
+    }
+#endif
     if let a = env["PURPLISH_3D_AA"] { v.antialiasingMode = a == "4" ? .multisampling4X : a == "2" ? .multisampling2X : .none }
 #if os(iOS)
     if let sc = env["PURPLISH_3D_SCALE"], let f = Double(sc) { v.contentScaleFactor = CGFloat(f) }

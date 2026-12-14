@@ -100,6 +100,13 @@ struct PhoneSpec: Hashable {
                                     screenW: 49.87, screenH: 74.79, screenTop: 19.69, homeD: 10.5, homeY: 104.2,
                                     earY: 11.0, earW: 11.0, earH: 1.7, camDX: 0, camDY: 0, camD: 0, band: 0.75,
                                     screenPx: CGSize(width: 320, height: 480), bodyUnits: 4.8523, bodyMidY: 0)
+    /// iPod touch 2nd generation: Apple dimensional drawing, as built in 3d/ipodtouch2g/scripts/build.py (1 unit = 23.70 mm):
+    /// body 61.9 x 111.0, display 49.9 x 74.9 centred (18.05 from the top), Home 10.0 at 9.8 above the bottom edge (101.2
+    /// from the top). No earpiece, no front camera.
+    static let ipodtouch2g = PhoneSpec(bodyW: 61.9, bodyH: 111.0, corner: 9.5,
+                                       screenW: 49.9, screenH: 74.9, screenTop: 18.05, homeD: 10.0, homeY: 101.2,
+                                       earY: 0, earW: 0, earH: 0, camDX: 0, camDY: 0, camD: 0, band: 0.75,
+                                       screenPx: CGSize(width: 320, height: 480), bodyUnits: 4.6835, bodyMidY: 0)
     /// iPad mini (1st gen, Wi-Fi): Apple dimensional drawing, as built in 3d/3d-gather/ipad-mini-1-wifi/model (NOTES.md;
     /// 1 unit = 23.71 mm): body 134.7 x 200.1, display window 121.3 x 161.2 at 19.5 from the top (the display quad),
     /// Home 10.0 at 190.5, no earpiece, front camera 2.4 at 10.7 from the top. band: 0.85 front chamfer.
@@ -698,7 +705,7 @@ struct CornerMenu: View {
         Menu {
             // Screen modes. Free and Real Size need the 3D model.
             Picker("Display", selection: displayMode) {
-                ForEach(DisplayMode.allCases.filter { $0 == .adaptive || Phone3DController.available }, id: \.self) { mode in
+                ForEach(DisplayMode.allCases.filter { $0 == .adaptive || (Phone3DController.available && ($0 != .ar || DisplayMode.arAvailable)) }, id: \.self) { mode in
                     Label(mode.title, systemImage: mode.symbol).tag(mode)
                 }
             }
