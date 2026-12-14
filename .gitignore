@@ -37,7 +37,6 @@ CLAUDE.local.md
 *.swp
 
 # Paused wasm port and internal debugging tools (kept locally, not distributed)
-/web/
 /native/tools/trace/
 /native/tools/cachesym.py
 /native/tools/gapreport.py
