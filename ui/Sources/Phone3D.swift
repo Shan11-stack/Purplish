@@ -1730,16 +1730,15 @@ _surface.diffuse = float4(saturate(c * mix(float3(1.0), m, ks) * mix(1.0, mv, kr
     }
 #endif
 
-    /// Closest zoom (zoomF is the distance factor: smaller is bigger). Mac window: the phone, turned any way, stays inside
-    /// the window: its bounding sphere (body diagonal, ~12 mm deep at most) fits from its centre to the nearest edge,
-    /// with a little room for perspective. Never above 1: the default size always works.
+    /// Closest zoom (zoomF is the distance factor: smaller is bigger). Mac: the phone's body, as shown face-on, stays
+    /// inside the 3D view (the stage, bigger than the phone's default size); it zooms about its own centre. Never above
+    /// 1: the default size always works.
     private var minZoomF: CGFloat {
-        guard PhoneView.tight, target.width > 0, size.height > 0 else { return 0.45 }
-        let spec = PhoneSpec.current, k = target.width / spec.bodyW   // points per mm
-        let r = (spec.bodyW * spec.bodyW + spec.bodyH * spec.bodyH + 12 * 12).squareRoot() / 2 * k
-        let halfW = (PhoneView.tightVisibleWidth?() ?? size.width) / 2
-        let room = min(halfW - abs(target.midX - size.width / 2), target.midY, size.height - target.midY) - 6
-        return min(1, max(0.45, r / (room * 0.95)))
+        guard PhoneView.tight, target.width > 0, target.height > 0, size.height > 0 else { return 0.45 }
+        let roomX = min(target.midX, size.width - target.midX) - 4
+        let roomY = min(target.midY, size.height - target.midY) - 4
+        let mag = min(roomX / (target.width / 2), roomY / (target.height / 2))
+        return min(1, max(0.45, 1 / max(mag, 0.01)))
     }
 
     func zoom(_ by: CGFloat) {
