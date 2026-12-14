@@ -206,6 +206,9 @@ struct Stage3DView: View {
             var r = CGRect(x: ins.leading + (safeWidth - spec.bodyW * k) / 2, y: PhoneView.tightTop + PhoneView.tightVert / 2 + 0.7 * k,
                            width: spec.bodyW * k, height: spec.bodyH * k)
             if mode == .restore { r = r.insetBy(dx: r.width * 0.04, dy: r.height * 0.04) }
+            // Free: the window is the whole stage (StageWindowController.free); the phone glides to the middle of it,
+            // between the bar and the hint line, with room to turn and zoom.
+            if mode == .free { r.origin.y = ((PhoneView.tightTop + H - 30) / 2 - r.height / 2).rounded() }
             // Landscape (Mac rotate): the phone turns about its centre, so the rect stays upright (its height sets the
             // scale) and only its centre moves: up to the middle of the turned phone's height, (bodyW + 2) mm.
             if landscape { r.origin.y = PhoneView.tightTop + PhoneView.tightVert / 2 + (spec.bodyW + 2) * k / 2 - r.height / 2 }

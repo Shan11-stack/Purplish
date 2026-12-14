@@ -16,9 +16,17 @@ enum MacActions {
         let os = Int(m.osVersion.split(separator: ".").first ?? "") ?? 0
         return up && os >= 4
     }
+    /// The quarter turn: not in Free (the phone is turned by hand there; roll is Best Fit's).
+    static func canQuarterTurn(_ m: EmuModel) -> Bool { canRotate(m) && m.displayMode != .free }
     static func rotate(_ m: EmuModel) {
-        guard canRotate(m) else { return }
+        guard canQuarterTurn(m) else { return }
         m.rotation = m.rotation == 0 ? -1 : 0
+    }
+    /// Free: the 3D phone turned (drag) and zoomed (scroll) by hand, in a roomier window. Best Fit otherwise.
+    static func canFree(_ m: EmuModel) -> Bool { m.showPhone && (m.phase == .running || m.phase == .booting) }
+    static func toggleFree(_ m: EmuModel) {
+        guard canFree(m) else { return }
+        if m.displayMode == .free { m.displayMode = .fit } else { m.rotation = 0; m.displayMode = .free }
     }
     static func tap(_ m: EmuModel, _ b: HWButton) {
         m.backend.button(b, down: true)
@@ -207,6 +215,9 @@ final class StageWindow: NSWindow {
 
     private(set) var window: StageWindow?
     private var picker = true
+    /// Free: the window is the whole stage (the picker's size), so the phone has room to turn and zoom.
+    private var free = false
+    private var wide: Bool { picker || free }
     /// The glass bar over the phone: only while the phone is up (the picker has its own panel, cog included).
     private var bar = false
     /// The bar's slot is kept (empty, clicks pass through) in the picker too: the phone sits at the same place either way.
@@ -398,17 +409,17 @@ final class StageWindow: NSWindow {
     }
     /// Window size for a picker scale.
     private func size(_ k: CGFloat) -> NSSize {
-        if picker { return pickerSize(k) }
+        if wide { return pickerSize(k) }
         let p = PhoneSpec.current, kp = k * r(p), d = room(p)
         return NSSize(width: d.w * kp + Self.sideM, height: d.h * kp + Self.vertM + top)
     }
     private func k(forHeight h: CGFloat) -> CGFloat {
-        if picker { return (h - Stage3DView.macPickTop - 10 - Stage3DView.macPanelArea - top) / (Self.ref.bodyH + 0.7) }
+        if wide { return (h - Stage3DView.macPickTop - 10 - Stage3DView.macPanelArea - top) / (Self.ref.bodyH + 0.7) }
         let p = PhoneSpec.current
         return (h - Self.vertM - top) / room(p).h / r(p)
     }
     private func k(forWidth w: CGFloat) -> CGFloat {
-        if picker { return (w - 2 * Self.pickPad) / ((Self.ref.bodyW + 2) * Self.pickWide) }
+        if wide { return (w - 2 * Self.pickPad) / ((Self.ref.bodyW + 2) * Self.pickWide) }
         let p = PhoneSpec.current
         return (w - Self.sideM) / room(p).w / r(p)
     }
@@ -416,7 +427,7 @@ final class StageWindow: NSWindow {
     func scale(_ spec: PhoneSpec) -> CGFloat { k * r(spec) }
     /// No smaller than this: the running phone at least 280 wide (the bar fits over it), the picker at its minimum.
     private var minK: CGFloat {
-        picker ? (Self.pickMinW - 2 * Self.pickPad) / ((Self.ref.bodyW + 2) * Self.pickWide)
+        wide ? (Self.pickMinW - 2 * Self.pickPad) / ((Self.ref.bodyW + 2) * Self.pickWide)
                : 280 / (PhoneSpec.current.bodyW + 2) / r()
     }
 
@@ -460,8 +471,8 @@ final class StageWindow: NSWindow {
     /// the size change itself can't be seen: growing happens at once, before the panel fades in; shrinking waits
     /// until the panel has faded out.
     private var pending: DispatchWorkItem?
-    func refit(picker p: Bool, bar b: Bool, turned t: Bool) {
-        picker = p; bar = b; turned = t && !p
+    func refit(picker p: Bool, bar b: Bool, turned t: Bool, free f: Bool = false) {
+        picker = p; bar = b; free = f && !p; turned = t && !p && !free
         guard let w = window else { return }
         pending?.cancel(); pending = nil
         anim?.link.invalidate(); anim = nil
@@ -642,15 +653,23 @@ struct StageWindowView: View {
             return true
         }
         .animation(.easeInOut(duration: 0.35), value: barShown)
-        .onChange(of: picker) { _, p in StageWindowController.shared.refit(picker: p, bar: barShown, turned: m.rotation != 0) }
-        .onChange(of: barShown) { _, b in StageWindowController.shared.refit(picker: picker, bar: b, turned: m.rotation != 0) }
-        .onChange(of: m.device.id) { _, _ in StageWindowController.shared.refit(picker: picker, bar: barShown, turned: m.rotation != 0) }
+        .onChange(of: picker) { _, _ in refit() }
+        .onChange(of: barShown) { _, _ in refit() }
+        .onChange(of: m.device.id) { _, _ in refit() }
         .onChange(of: m.rotation) { _, r in
-            StageWindowController.shared.refit(picker: picker, bar: barShown, turned: r != 0)
+            refit()
             StageWindowController.shared.gravity(r)
         }
-        // One layout on the Mac (the window is the size): Best Fit only. Real Size is the bar's Physical Size.
-        .onChange(of: m.displayMode, initial: true) { _, d in if d != .fit { m.displayMode = .fit } }
+        // Two layouts on the Mac (the window is the size): Best Fit, and Free (the bar's 3D button). The others
+        // (Real Size, Adaptive, AR) are the iPhone app's.
+        .onChange(of: m.displayMode, initial: true) { _, d in
+            if d != .fit && d != .free { m.displayMode = .fit } else { refit() }
+        }
+    }
+
+    private var freeShown: Bool { m.showPhone && m.displayMode == .free }
+    private func refit() {
+        StageWindowController.shared.refit(picker: picker, bar: barShown, turned: m.rotation != 0, free: freeShown)
     }
 
     /// iOS stopped or could not start, over the phone (the 2D phone that says so is not drawn here).
@@ -684,7 +703,10 @@ struct StageWindowView: View {
                     .modifier(BarItem(tip: "Shut Down · right-click for Force Shut Down", color: .red))
                 // Home and Sleep/Wake: on the phone itself (and the Device menu, ⇧⌘H / ⌘L).
                 barButton("rotate.right", m.rotation == 0 ? "Rotate to Landscape (⌘→)" : "Rotate to Portrait (⌘→)") { MacActions.rotate(m) }
-                    .disabled(!MacActions.canRotate(m))
+                    .disabled(!MacActions.canQuarterTurn(m))
+                barButton(DisplayMode.free.symbol, freeShown ? "Leave Free Mode (⌘F)" : "Free Mode: Turn and Zoom the Phone (⌘F)") { MacActions.toggleFree(m) }
+                    .background(Capsule().fill(.white.opacity(freeShown ? 0.22 : 0)))
+                    .disabled(!MacActions.canFree(m))
                 barButton("camera", "Save Screenshot to the Desktop (⌘S)") { MacActions.screenshot() }
                 barButton("square.and.arrow.down", m.installBusy ? "Installing App…" : "Install App (⌘O)") { MacActions.pickIPA(m) }
                     .disabled(!m.canInstall)

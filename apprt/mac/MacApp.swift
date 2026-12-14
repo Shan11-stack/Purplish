@@ -88,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app's one window (apprt/mac/MacUI.swift); no SwiftUI window scene.
     func applicationDidFinishLaunching(_ n: Notification) {
         guard let m = AppDelegate.model else { return }
-        // One layout on the Mac: the window is the size (Best Fit). Older settings may hold Adaptive / Real / Free.
+        // Opens in Best Fit (Free is picked from the bar or Device menu). Older settings may hold Adaptive / Real / Free.
         m.startView = .fit
         m.displayMode = .fit
         StageWindowController.shared.open(m)
@@ -156,7 +156,10 @@ struct DeviceCommands: Commands {
             Divider()
             Button(m.rotation == 0 ? "Rotate to Landscape" : "Rotate to Portrait") { MacActions.rotate(m) }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
-                .disabled(!MacActions.canRotate(m))
+                .disabled(!MacActions.canQuarterTurn(m))
+            Toggle("Free Mode", isOn: Binding(get: { m.displayMode == .free }, set: { _ in MacActions.toggleFree(m) }))
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(!MacActions.canFree(m))
             Divider()
             Button("Volume Up") { tap(.volUp) }.keyboardShortcut(.upArrow, modifiers: .command).disabled(!up)
             Button("Volume Down") { tap(.volDown) }.keyboardShortcut(.downArrow, modifiers: .command).disabled(!up)
