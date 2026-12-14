@@ -1813,6 +1813,7 @@ _surface.diffuse = float4(saturate(c * mix(float3(1.0), m, ks) * mix(1.0, mv, kr
         let r = CGRect(x: lo.x, y: lo.y, width: hi.x - lo.x, height: hi.y - lo.y)
         guard r.width > 1, r.height > 1 else { return nil }
         if band {
+            guard frontFacing(view, n) else { return nil }   // turned round (Free): the back covers the screen
             let pad = min(32, r.height * 0.06)
             let above = p.y < r.minY && p.y >= r.minY - pad, below = p.y > r.maxY && p.y <= r.maxY + pad
             guard (above || below), p.x >= r.minX, p.x <= r.maxX else { return nil }
@@ -1848,9 +1849,20 @@ _surface.diffuse = float4(saturate(c * mix(float3(1.0), m, ks) * mix(1.0, mv, kr
             let dx = max(lo.x - p.x, 0, p.x - hi.x), dy = max(lo.y - p.y, 0, p.y - hi.y)
             let d = (dx * dx + dy * dy).squareRoot()
             // The home button faces the user and is big enough to hit: only a little slop, or it eats the bezel.
+            // Home is on the front: turned round (Free), the back covers it, and its box is under the back panel.
+            if b == .home && !frontFacing(view, n) { continue }
             if d <= (b == .home ? 3 : Self.keyPad), d < (best?.d ?? .infinity) { best = (b, d) }
         }
         return best?.b
+    }
+
+    /// The phone's front (the screen side) faces the viewer at node n: the model faces +Z under `turn` when square-on.
+    /// The side keys show from either side; the Home button and the screen only from the front.
+    private func frontFacing(_ view: SCNView, _ n: SCNNode) -> Bool {
+        let f = turn.presentation.convertVector(SCNVector3(0, 0, 1), to: nil)
+        let c = (view.pointOfView ?? cameraNode).presentation.worldPosition
+        let p = n.worldPosition
+        return f.x * (c.x - p.x) + f.y * (c.y - p.y) + f.z * (c.z - p.z) > 0
     }
 
     private func press(_ b: HWButton) {
