@@ -63,6 +63,14 @@ static const Device kDevices[] = {
      "armv6", 6, 0x8ff620d8, 412000000, "AppleWM8991Audio", nullptr,
      // UID from Celestial.framework/N82/RouteNameToAudioDeviceUID.plist ("Default"; WM1817 = Apple's WM8991 part).
      "AppleBasebandOutput:Baseband;AppleBasebandInput:Baseband Input", 1, "Codec"},
+    // iPod touch 2nd generation (iPod2,1), 8 GB (iPhone OS 2.2.1 bring-up). S5L8720 (ARM1176JZF-S, armv6, 533 MHz), 128 MB,
+    // 320x480, no baseband, no camera, no GPS. 5H11a DeviceTree: compatible N72AP, pmu,d1759, audio-control,cs42l58 +
+    // lm48821 (speaker amp), clcd,s5l8720x, mbx,s5l8720x. IOKit class names follow those nodes, not yet checked
+    // against the kernelcache (AppleD1759PMUPowerSource, AppleCS42L58Audio, AppleH1CLCD are guesses).
+    {"n72ap", "N72AP", "iPod2,1", "N72AP", "N72DEV", "MB528", "B", "s5l8720x", "RELEASE_ARM_S5L8720X",
+     320, 480, 128, 262144, "AppleD1759PMUPowerSource", 1000, "AppleH1CLCD",
+     "armv6", 6, 0x8ff620d8, 533000000, "AppleCS42L58Audio", nullptr,
+     nullptr, 1, "Codec"},
     // iPhone 5s (GSM), 16 GB space grey (A7 bring-up, branch ios-versions). 640x1136, 1 GB, S5L8960X (Cyclone, arm64,
     // 2 cores, 1.3 GHz). The system is arm64-only on this device (launchd, SpringBoard, daemons); 32-bit apps use the
     // armv7s cache. PMU, codec and video decoder class names are the iPhone 5 ones until read from an n51 kernelcache.
@@ -253,6 +261,10 @@ static std::string dt_root_prop(const std::string& buf, const char* want) {
 static const Os* find_os(const std::string& s) {
     for (auto& o : kOses)
         if (s == o.id || s == o.build || s == o.version) return &o;
+    // iPod touch builds carry a letter suffix on the iPhone build (5H11a = iPod2,1 2.2.1; iPhone 3G is 5H11).
+    for (auto& o : kOses)
+        if (s.size() == strlen(o.build) + 1 && s.compare(0, strlen(o.build), o.build) == 0 && s.back() >= 'a' && s.back() <= 'z' &&
+            !strcmp(o.build, "5H11")) return &o;
     return nullptr;
 }
 static const Device* find_dev(const std::string& s) {
@@ -289,6 +301,7 @@ bool select(const std::string& spec, const std::string& root, const std::string&
             const Device* d3g = find_dev("n82ap");   // iPhone OS 2.0 was brought up on the iPhone 3G
             d = (!strcmp(o->build, "7E18") || !strcmp(o->build, "7A341")) && d3gs ? d3gs : !strcmp(o->build, "1A543a") && d2g ? d2g
                 : (!strcmp(o->build, "5A347") || !strcmp(o->build, "5H11")) && d3g ? d3g
+                : !strcmp(build.c_str(), "5H11a") ? find_dev("n72ap")   // iPod touch 2G (iPod2,1) 2.2.1
                 : !strcmp(o->build, "10B350") ? find_dev("n41ap")   // iOS 6.1.4 shipped for the iPhone 5 only
                 : !strcmp(o->build, "10B500") && d3gs ? d3gs        // iOS 6.1.6: iPhone 3GS only
                 : &kDevices[0];

@@ -30,6 +30,9 @@ struct Ret {
     static Ret none() { return Ret{0, 0, false, true}; }
 };
 
+// iPhone OS 1.x/2.x shared region: dylib text 0x30000000-0x37ffffff (data above), see map_file_tiger (bsd_misc.cpp).
+inline constexpr uint32_t kSharedRegionLo = 0x30000000, kSharedRegionHi = 0x38000000;
+
 class Kernel;
 using BsdFn = Ret (*)(Kernel&, const uint32_t* a);
 

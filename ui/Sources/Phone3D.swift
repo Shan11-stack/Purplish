@@ -1035,6 +1035,7 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             slot.addChildNode(fx)
             slide.addChildNode(slot)
             built.append((slot, fx, baseX, w))   // its width, in this stage's units
+            warm(c)
         }
         pitchUnits = spans.isEmpty ? viewUnits : spans.reduce(0, +) / CGFloat(spans.count)
         lock.lock(); neighbors = built; lock.unlock()
@@ -1042,6 +1043,15 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
 
     /// Model units per point, read before a swap re-places the stage (recentre converts the row with it).
     var swipeScale: CGFloat { unitsPerPoint }
+
+    /// The view drawing this stage (configure): warm() prepares through it.
+    weak var renderer: SCNView?
+    /// Uploads a model's textures and compiles its shaders now, in the background, not on the frame it is first seen:
+    /// carousel neighbours are made hidden, and their first frame on screen (mid-swipe) paid for all of it.
+    private func warm(_ n: SCNNode) {
+        guard let v = renderer else { return }
+        v.prepare([n], completionHandler: nil)
+    }
 
     private var preloading = Set<String>()
     /// Loads models off the main thread, so a new carousel neighbour (setNeighbors) is already in `loaded`.
@@ -1055,7 +1065,7 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
                 let r = self.load(n)
                 DispatchQueue.main.async {
                     self.preloading.remove(n)
-                    if self.loaded[n] == nil, let r { self.loaded[n] = r }
+                    if self.loaded[n] == nil, let r { self.loaded[n] = r; self.warm(r.node) }
                 }
             }
         }
@@ -1098,11 +1108,13 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         /// A phone leaving the view fades out instead of being cut off at its edge: fully there while all of it is in
         /// view, gone soon after its edge reaches the view's (u: its centre's offset in view widths, w: its width / view).
         /// Alpha through a filter on its image, not node opacity (that draws every part of the model see-through).
-        func fade(_ n: SCNNode, _ u: CGFloat, _ w: CGFloat) {
-            // Starts just before its edge reaches the view's edge; gone once about a quarter of it would be past.
-            let edge = max(0, (1 - w) / 2), u0 = max(0, edge - 0.1 * w), u1 = edge + 0.25 * w
+        func fade(_ n: SCNNode, _ u: CGFloat, _ w: CGFloat, _ k: CGFloat = 1) {
+            // Fully there until about a third of it is past the view's edge; gone once only ~15% is still in view. (It
+            // was gone once a quarter was past: an incoming phone stayed invisible until 3/4 of it was on screen, so on a
+            // phone-width view it showed up late in the swipe.)
+            let edge = max(0, (1 - w) / 2), u0 = edge + 0.35 * w, u1 = edge + 0.85 * w
             let t = max(0, min(1, (abs(u) - u0) / max(u1 - u0, 0.001)))
-            let a = 1 - t * t * (3 - 2 * t)
+            let a = (1 - t * t * (3 - 2 * t)) * k
             // Never leave a filter on a node that is not drawn: SceneKit's filter pass then reads geometry that was
             // culled and crashed (C3DCullingContextForcePushGeometryRenderableElementsToVisible). All gone: hidden.
             let gone = a <= 0.001
@@ -1117,12 +1129,15 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             f.setValue(CIVector(x: 0, y: 0, z: 0, w: a), forKey: "inputAVector")
         }
         fade(cur, sx / p, cw / p)   // slide is 0 outside the picker (layout): fully there
+        // At rest the neighbours are out of sight (no edges peeking in the Mac window); they fade in over the first ~12%
+        // of a swipe. Still in the scene and prepared (warm), so they show at once.
+        let wake = min(1, abs(sx) / max(0.12 * pitchUnits, 0.001))
         for n in nb {
             let u = (n.baseX + sx) / p
             let hide = abs(u) > 0.5 + n.w / p / 2 + 0.02   // all of it outside the view
             if hide {
                 if n.fx.filters?.isEmpty == false { n.fx.filters = nil }   // see fade
-            } else { fade(n.fx, u, n.w / p) }
+            } else { fade(n.fx, u, n.w / p, wake) }
             if n.slot.isHidden != hide { n.slot.isHidden = hide }
         }
     }
@@ -2228,6 +2243,7 @@ private func setActive(_ v: SCNView, _ on: Bool) {
 
 private func configure(_ v: Phone3DSCNView, _ c: Phone3DController) {
     v.ctl = c
+    c.renderer = v
     // Before the scene: iOS 16 sets up its render targets when the scene is set and ignored a later change (no AA).
     // 2x MSAA: on high-DPI screens it smooths the edges about as well as 4x, at less GPU work (heat).
     v.antialiasingMode = .multisampling2X

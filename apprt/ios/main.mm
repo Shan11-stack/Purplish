@@ -944,6 +944,9 @@ static const char* thermal_name(NSProcessInfoThermalState s) {
     return "?";
 }
 
+static uint64_t g_main_tid;   // the process main thread (constructors run on it): labels the unnamed top thread in perf lines
+__attribute__((constructor)) static void perf_note_main_tid() { pthread_threadid_np(nullptr, &g_main_tid); }
+
 static void perf_line_extra(char* buf, size_t n) {
     static std::unordered_map<uint64_t, uint64_t> prev;   // thread id -> cpu ns
     static double prev_t = 0;
@@ -968,7 +971,7 @@ static void perf_line_extra(char* buf, size_t n) {
                 uint64_t d = prev_t > 0 ? (it != prev.end() && ns >= it->second ? ns - it->second : (it == prev.end() ? ns : 0)) : 0;
                 total += d;
                 Row r{d, {}};
-                strlcpy(r.name, ei.pth_name[0] ? ei.pth_name : "?", sizeof r.name);
+                strlcpy(r.name, ei.pth_name[0] ? ei.pth_name : (idi.thread_id == g_main_tid ? "main" : "?"), sizeof r.name);
                 for (char* p = r.name; *p; p++) if (*p == ' ' || *p == ',' || *p == ':') *p = '_';
                 rows.push_back(r);
             }

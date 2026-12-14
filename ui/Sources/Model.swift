@@ -37,8 +37,8 @@ struct DeviceDef: Identifiable, Hashable {
     let model: String       // Resources/<model>.usdz (3d/<model>/<model>.usdz)
     let profile: String     // native/profile: ios-user --profile (default firmware)
     let spec: PhoneSpec     // sizes (ui/Sources/Phone.swift)
-    /// "iPhone" or "iPad", for text about the emulated device.
-    var kind: String { name.hasPrefix("iPad") ? "iPad" : "iPhone" }
+    /// "iPhone", "iPad" or "iPod", for text about the emulated device.
+    var kind: String { name.hasPrefix("iPad") ? "iPad" : name.hasPrefix("iPod") ? "iPod" : "iPhone" }
     var extraFirmwares: [FirmwareDef] = []
     var beta = false        // the default firmware is in bring-up too (shown as beta)
     /// Colourways (3D model per colour; the first is the default). Empty: one look, `model`. Picked per device
@@ -371,6 +371,9 @@ final class EmuModel: ObservableObject {
         DeviceDef(id: "n82ap", name: "iPhone 3G", os: "2.0", model: "iphone3g", profile: "ios2.0:n82ap", spec: .iphone3gs,
                   extraFirmwares: [FirmwareDef(os: "2.2.1", profile: "ios2.2.1:n82ap", beta: true),
                                    FirmwareDef(os: "3.0", profile: "ios3.0:n82ap", beta: true)]),
+        // iPod touch 2nd generation (iPod2,1, 2008): iOS 2.2.1 (bring-up). Own model (3d/ipodtouch2g, built from scratch), 320x480.
+        DeviceDef(id: "n72ap", name: "iPod touch", os: "2.2.1", model: "ipodtouch2g", profile: "ios2.2.1:n72ap", spec: .ipodtouch2g,
+                  beta: true),
         // iPhone 3GS: iOS 3.0, 3.1.3, 4.3.5, 5.1.1, 6.1.3 and 6.1.6 (bring-up).
         DeviceDef(id: "n88ap", name: "iPhone 3GS", os: "3.1.3", model: "iphone3gs", profile: "ios3.1.3:n88ap", spec: .iphone3gs,
                   extraFirmwares: [FirmwareDef(os: "3.0", profile: "ios3.0:n88ap", beta: true),

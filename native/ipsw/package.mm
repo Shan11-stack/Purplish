@@ -244,6 +244,14 @@ static const Firmware kFirmware[] = {
      "iPhone1,2_2.2.1_5H11_Restore.ipsw", 258359073ull,
      "ee4eeeb62240c1378c739696dff9fef2c88834e98877f55a29c147e7d5b137967197392a",
      "f60dc6fbebd1c95dbbed418a427a8175", "8271a7a08c5f50369bbad5345dcf9311"},
+    // iPhone OS 2.2.1 on the iPod touch 2nd generation (iPod2,1, n72ap, S5L8720). Keys from api.ipsw.me/v4/keys/ipsw/iPod2,1/5H11a
+    // (RootFS 018-4491-11.dmg; DeviceTree.n72ap.img3 AES-128); URL, size, SHA-1 (9af5625ea34acdd8abeb6fce71a72651d0c815d5)
+    // from api.ipsw.me/v4/ipsw/iPod2,1/5H11a. Apple built this iPod firmware as 5H11a (the iPhone 3G one is 5H11).
+    {"ios2.2.1", "iPod2,1", "2.2.1", "5H11a", "n72ap",
+     "https://secure-appldnld.apple.com/iPhone/061-5863.20090127.rt56K/iPod2,1_2.2.1_5H11a_Restore.ipsw",
+     "iPod2,1_2.2.1_5H11a_Restore.ipsw", 291140244ull,
+     "2611c9f73504344fb22c93791659ec92e65f914025c5814d708b2023ab67229d89c39791",
+     "bfc1b2d5b61d2162c43fa614eca8a744", "61a00d92a1d95f8794c6c6b92c8f9ac3"},
 };
 
 // "<os>" = the OS's first row (iPhone 4); "<os>:<board>" = that board's row.

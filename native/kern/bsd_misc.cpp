@@ -43,6 +43,14 @@ Ret sys_mmap(Kernel& k, const uint32_t* a) {
     int err;
     uint32_t r = k.do_mmap(a[0], a[1], a[2], a[3], (int)a[4], off, err);
     if (k.trace) fprintf(stderr, "[mm] p%d mmap(0x%x, 0x%x, prot %u, flags 0x%x, fd %d, off 0x%llx) = 0x%x\n", k.task().pid, a[0], a[1], a[2], a[3], (int)a[4], (long long)off, r);
+    // A mapping inside the shared region that map_file_tiger did not make: this task's shared-region code may differ.
+    if (!err && !k.shared_cache_base && (a[2] & 4) && r < kSharedRegionHi && r + a[1] > kSharedRegionLo && !k.mem().sc_private.exchange(true))
+        fprintf(stderr, "[jit] pid %d: mmap 0x%x+0x%x inside the shared region: this task leaves the shared JIT space\n", k.task().pid, r, a[1]);
+    static const bool maplog = getenv("IOSUSER_MAPLOG") != nullptr;   // debug: executable file mappings (sharing study)
+    if (maplog && !err && (int)a[4] >= 0 && (a[2] & 4)) {
+        FileRef f = k.task().fds.get((int)a[4]);
+        fprintf(stderr, "[maplog] pid %d exe %s map 0x%08x-0x%08x off 0x%llx %s\n", k.task().pid, k.task().exe.c_str(), r, r + a[1], (long long)off, f ? f->gpath.c_str() : "?");
+    }
     if (!err && (int)a[4] >= 0 && (a[2] & 4) && (!k.task().bkpt_pending.empty() || !k.task().bkpts.empty()))
         k.rearm_breakpoints(k.task(), r, r + a[1]);   // IOSUSER_BKPT in a plug-in mapped now
     // No shared cache (iPhone OS 1.x): dyld maps libSystem from its file, so its SWP spin locks / unbarriered unlock
@@ -190,6 +198,8 @@ static Ret map_file_tiger(Kernel& k, const uint32_t* a, uint32_t slide_p) {
     int hfd = k.hfd(a[0]);
     for (const M& m : ms) {
         const uint32_t at = m.addr + slide;
+        // The fill and the host patches below are not guest stores into shared code (GuestMem::write_fault).
+        struct HostLoad { mem::GuestMem& g; explicit HostLoad(mem::GuestMem& mm) : g(mm) { g.host_loading = true; } ~HostLoad() { g.host_loading = false; } } hl(k.mem());
         k.mem().map(at, m.size, (uint8_t)(m.prot | 2));   // writable while filled
         if (!m.zf && m.size) {
             mem::GuestSpan buf(k.mem(), at, (size_t)m.size, false, true);
@@ -217,6 +227,8 @@ static Ret map_file_tiger(Kernel& k, const uint32_t* a, uint32_t slide_p) {
         }
         k.invalidate(k.task(), at, m.size, Kernel::Inval::Mmap);
     }
+    if (slide && !k.shared_cache_base && !k.mem().sc_private.exchange(true))   // a slid dylib: not at the address the others have
+        fprintf(stderr, "[jit] pid %d: shared region mapping slid by 0x%x: this task leaves the shared JIT space\n", k.task().pid, slide);
     if (k.trace) fprintf(stderr, "[mm] shared_region_map (tiger)(fd %d, %u mappings @0x%x) slide 0x%x\n", (int)a[0], n, ms[0].addr, slide);
     if (slide_p) { uint64_t s = slide; k.mem().write(slide_p, &s, 8); }
     return Ret::ok(0);

@@ -474,6 +474,13 @@ std::string device_props(const char* uid = "Codec", uint32_t first_id = kCodecDe
         controls += ctl(fourcc("togl"), fourcc("jack"), fourcc("outp"), 0, 0, "") + ctl(fourcc("togl"), fourcc("jack"), fourcc("inpt"), 0, 0, "");
         controls += ctl(fourcc("togl"), fourcc("solo"), fourcc("outp"), 1, 0, "");   // MeccaCoreAudioDevice::SetOutputMute (line out)
     }
+    // iPod touch 2G (N72, iPhone OS 2.2.1): its VirtualAudio routing handlers (RoutingHandler_*_N72) switch these
+    // play-through paths while routing; a missing control makes the HAL answer 'who?', the route throws and has no ports.
+    if (!strcmp(profile::dev().id, "n72ap"))
+        for (const char* c : {"bhsc", "bhsp", "bhsr", "dhpp", "fmlr", "fmlt", "fm2r", "l2bb", "lhpl", "lhsl", "linr", "lioc", "liol", "liox", "lirl",
+                              "lnix", "lnox", "lort", "lpbk", "micr", "mhpc", "mhpl", "mrcc", "mrcl", "mspc", "mspl", "phpb", "phpw", "phsw",
+                              "plin", "plou", "pspk", "recp", "spkp", "ttyc", "whsc", "whsl", "whsr"})
+            controls += ctl(fourcc("togl"), fourcc(c), fourcc("ptru"), 0, 0, "");
     // Toggles that answer one HAL property each ('property selectors', as on the host's codec).
     auto prop_toggle = [&](const char* cls, const char* scope, uint32_t elem) {
         return ctl(fourcc("togl"), fourcc(cls), fourcc(scope), elem, 0, kv("property selectors", "<array>" + num(fourcc(cls)) + "</array>"));

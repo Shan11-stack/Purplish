@@ -48,6 +48,7 @@ enum class WaitPoint : uint8_t {
 
 // Debug: kernel sets this to describe the calling guest thread ("pid N tid T pc lr"). Used by WaitHub::dump.
 inline void (*g_wait_describe)(char* buf, size_t n) = nullptr;
+inline double g_wait_long_ms = 0;   // IOSUSER_WAITLONG=<ms>: log each keyed wait at least this long with its guest backtrace (kernel.cpp)
 
 #ifndef IOS_USER_COOPERATIVE
 class WaitHub {
@@ -116,17 +117,20 @@ public:
     void wait_key(std::unique_lock<std::mutex>& lk, const void* key, WaitPoint wp = WaitPoint::Other) {
         Node n(key, wp);
         link(n);
+        auto t0 = std::chrono::steady_clock::now();
         uint64_t pt = perf::wait_begin((uint32_t)wp);
         yield::block_begin();
         if (key) n.cv.wait_for(lk, kKeyedRecheck);
         else n.cv.wait(lk);
         yield::block_end();
         perf::wait_end(pt);
+        log_long(n, t0);
         unlink(n);
     }
     template <class C, class D> std::cv_status wait_key_until(std::unique_lock<std::mutex>& lk, const void* key, const std::chrono::time_point<C, D>& tp, WaitPoint wp = WaitPoint::Other) {
         Node n(key, wp);
         link(n);
+        auto t0 = std::chrono::steady_clock::now();
         uint64_t pt = perf::wait_begin((uint32_t)wp);
         yield::block_begin();
         std::cv_status st;
@@ -138,6 +142,7 @@ public:
         }
         yield::block_end();
         perf::wait_end(pt);
+        log_long(n, t0);
         unlink(n);
         return st;
     }
@@ -150,6 +155,12 @@ public:
             fprintf(f, "[waitdump] wp=%d key=%p %s\n", (int)n->wp, n->key, n->tag);
     }
 private:
+    struct Node;
+    static void log_long(const Node& n, std::chrono::steady_clock::time_point t0) {
+        if (g_wait_long_ms <= 0 || !n.tag[0]) return;
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (ms >= g_wait_long_ms) fprintf(stderr, "[waitlong] %.1f ms wp=%d key=%p %s\n", ms, (int)n.wp, n.key, n.tag);
+    }
     struct Node {
         explicit Node(const void* k = nullptr, WaitPoint w = WaitPoint::Other) : key(k), wp(w) {
             tag[0] = 0;

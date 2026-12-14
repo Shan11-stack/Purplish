@@ -125,7 +125,8 @@ Kernel::Kernel(Vfs& v, const SyscallTable& t, bool tr) : vfs(v), table(t), trace
         }).detach();
     }
     // Each blocked waiter's description for IOSUSER_WAITDUMP only (a 16-frame guest walk + snprintf on every wait).
-    if (getenv("IOSUSER_WAITDUMP")) ipc::g_wait_describe = [](char* b, size_t n) {
+    if (const char* wl = getenv("IOSUSER_WAITLONG")) ipc::g_wait_long_ms = atof(wl);   // ms: log each wait this long
+    if (getenv("IOSUSER_WAITDUMP") || ipc::g_wait_long_ms > 0) ipc::g_wait_describe = [](char* b, size_t n) {
         Thread* t = g_cur;
         if (!t) { snprintf(b, n, "host"); return; }
         int o = snprintf(b, n, "pid %d tid %llu pc=%08x lr=%08x bt:", t->task->pid, (unsigned long long)t->tid, t->cpu->reg(15), t->cpu->reg(14));
@@ -258,6 +259,17 @@ bool Kernel::load_image(mem::GuestMem& m, const std::string& path, const std::ve
                 if (!last_cache.empty() && last_cache != cache_path) cpu::reset_shared_code();
                 last_cache = cache_path;
                 cpu::set_shared_code_range(cache_lo, cache_hi);
+            }
+            if (!b && (profile::os().version[0] == '2' || !strcmp(profile::os().version, "3.0")) && !(getenv("IOSUSER_JIT_SHARED_REGION") && !atoi(getenv("IOSUSER_JIT_SHARED_REGION")))) {
+                // iPhone OS 2.x and 3.0 without a cache file, i.e. the armv6 devices (1.x slides dylibs, so it stays private): no cache file, but dyld maps each split-seg dylib's text at its fixed address in the
+                // shared region (map_file_tiger, bsd_misc.cpp): the same file, patches and address in every task. Translated
+                // once for all tasks, in the cross-task space, as the cache's code is. A task that maps anything else
+                // there (sys_mmap) or stores into it runs all shared code privately (sc_private).
+                // IOSUSER_JIT_SHARED_REGION=0: off.
+                mem::GuestMem::sc_text_lo = kSharedRegionLo;
+                mem::GuestMem::sc_text_hi = kSharedRegionHi;
+                cpu::set_shared_code_range(kSharedRegionLo, kSharedRegionHi);
+                fprintf(stderr, "[jit] shared region text 0x%08x-0x%08x shared across tasks\n", kSharedRegionLo, kSharedRegionHi);
             }
             if (b) patch_swp(*cache_template, cache_lo, cache_hi);
             if (b && !getenv("IOSUSER_REAL_MIS")) patch_mis(*cache_template, cache_path);
