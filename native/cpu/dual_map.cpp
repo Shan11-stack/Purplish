@@ -911,7 +911,7 @@ extern "C" void purplish_jit_pool_trim(void) {
 // Runs once at launch after the debugger detached, before the guest boots (apprt/ios/main.mm). Answers:
 //  - does MADV_FREE_REUSABLE on the RW alias lower phys_footprint on this device?
 //  - does code written into a page iOS replaced (new physical page after MADV_PAGEOUT / MADV_ZERO / reclaim) still
-//    run through the RX view?
+//    run through the RX view? (IOSUSER_JIT_PROBE_FRESH=1 only: MADV_ZERO panics iOS 27, see below)
 //  - address-space headroom (largest free hole, PROT_NONE reservations that still fit).
 // Then (IOSUSER_JIT_POOL_GIVE_INITIAL, default 1) gives every never-used pool page back: prepare dirtied them all.
 // Crash safety: <docs>/jitprobe.marker is written before each risky step and removed after; a marker left by a
@@ -1106,29 +1106,38 @@ extern "C" void purplish_jit_pool_probe(const char* docs) {
     const double f2 = probe_fp();
     fprintf(stderr, "[jitprobe] control call %d; REUSABLE 64 MB ret %d: footprint %.1f -> %.1f MB (-%.1f), REUSE -> %.1f MB; page still resident %d\n",
             c0, rr, f0, f1, f0 - f1, f2, (int)res_after);
-    // Fresh physical pages: MADV_PAGEOUT (compress now, refault = new frame) and MADV_ZERO.
+    // Fresh physical pages (MADV_PAGEOUT / MADV_ZERO / REUSABLE+PAGEOUT): only with IOSUSER_JIT_PROBE_FRESH=1.
+    // MADV_ZERO on the RW alias of a blessed page panics the iOS 27.0.1 kernel (16 Pro, 24A446, 2026-12-14: twice,
+    // "Unexpected fault in kernel physical aperture" zeroing 0x4000 bytes at pool+0x3c080000, the ZERO page below):
+    // the kernel zeroes the frame in place while SPTM still types it as executable. The whole phone reboots, and the
+    // marker below never reaches disk, so a crash-safety marker cannot protect it: these steps never run by default.
+    int po = 0, z = 0, po2 = 0, c1 = 2, c2 = 3, c3 = 4;
+    bool po_res = false, r_res = false;
+    const char* fresh_env = getenv("IOSUSER_JIT_PROBE_FRESH");
+    if (fresh_env && atoi(fresh_env) == 1) {
     char* const pg_out = rw + 16 * P;
     char* const pg_out_x = rx + 16 * P;
-    const int po = madvise(pg_out, P, MADV_PAGEOUT);
-    const bool po_res = resident(pg_out);
+    po = madvise(pg_out, P, MADV_PAGEOUT);
+    po_res = resident(pg_out);
     mark("pageout");
-    const int c1 = probe_call(pg_out, pg_out_x, 2);
+    c1 = probe_call(pg_out, pg_out_x, 2);
     char* const pg_z = rw + 32 * P;
-    const int z = madvise(pg_z, P, MADV_ZERO);
+    z = madvise(pg_z, P, MADV_ZERO);
     mark("zero");
-    const int c2 = probe_call(pg_z, rx + 32 * P, 3);
+    c2 = probe_call(pg_z, rx + 32 * P, 3);
     // REUSABLE, then memory pressure has not taken the page: emulate the reclaim path the best we can by
     // REUSABLE + PAGEOUT on one page (non-resident REUSABLE page refaults as a fresh zero page).
     char* const pg_r = rw + 48 * P;
     madvise(pg_r, P, MADV_FREE_REUSABLE);
-    const int po2 = madvise(pg_r, P, MADV_PAGEOUT);
-    const bool r_res = resident(pg_r);
+    po2 = madvise(pg_r, P, MADV_PAGEOUT);
+    r_res = resident(pg_r);
     madvise(pg_r, P, MADV_FREE_REUSE);
     mark("reusable-pageout");
-    const int c3 = probe_call(pg_r, rx + 48 * P, 4);
-    remove(marker.c_str());
+    c3 = probe_call(pg_r, rx + 48 * P, 4);
     fprintf(stderr, "[jitprobe] fresh pages: PAGEOUT ret %d (resident after %d) call %d; ZERO ret %d call %d; REUSABLE+PAGEOUT ret %d (resident after %d) call %d\n",
             po, (int)po_res, c1, z, c2, po2, (int)r_res, c3);
+    }
+    remove(marker.c_str());
     const bool all_ok = c0 == 1 && c1 == 2 && c2 == 3 && c3 == 4;
     fprintf(stderr, "[jitprobe] RESULT: %s\n", all_ok ? "code runs from re-faulted pages" : "FAILED: some call did not return");
     std::lock_guard<std::mutex> g(g_pool.mu);
