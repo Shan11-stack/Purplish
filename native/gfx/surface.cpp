@@ -295,7 +295,31 @@ bool Gfx::ensureMapped(Surface& s, UserClientHost* host) {
             if (!s.address) { s.owner = nullptr; return false; }
         }
     }
-    if (s.owner != host) return false;  // cross-task: README "Open: shared surface memory"
+    const uint32_t wsize = s.allocSize ? s.allocSize : s.bytesPerRow * s.height;
+    if (s.wrapped && !s.wrapAlias && s.owner == host && host->alias_range && s.address && wsize) {
+        // Wrapped over the client's memory: hold its pages now, while the client still maps them.
+        uint32_t hlen = 0, delta = 0;
+        if (void* p = host->alias_range(s.address, wsize, &hlen, &delta)) {
+            s.wrapAlias = std::shared_ptr<uint8_t>((uint8_t*)p, [hlen](uint8_t* q) { munmap(q, hlen); });
+            s.wrapAliasLen = hlen;
+            s.wrapDelta = delta;
+        }
+    }
+    if (s.owner != host) {
+        // Another task (the render server drawing an app's wrapped surface): map the surface's pages into it,
+        // shared, as xnu maps the wrapped memory descriptor. Before this the lookup failed and the layer was
+        // dropped (every Cover Flow cover was black).
+        if (!s.viewOf(host)) {
+            uint32_t a = (s.wrapAlias && host->map_shared) ? host->map_shared(s.wrapAlias.get(), s.wrapAliasLen) : 0;
+            if (cfg.trace || !a)
+                fprintf(stderr, "[gfx] surface %u (wrapped at 0x%08x, 0x%x) shared into pid %d at 0x%08x%s\n", s.id,
+                        s.address, wsize, host->pid, a ? a + s.wrapDelta : 0, a ? "" : s.wrapAlias ? ": FAILED" : ": FAILED (no alias)");
+            if (!a) return false;
+            s.views.push_back(Surface::View{host, host->space, host->pid, a + s.wrapDelta, allocState(host)});
+        }
+        writeState(s);
+        return true;
+    }
     if (!s.statePtr) s.statePtr = allocState(host);
     writeState(s);
     return true;
@@ -304,6 +328,8 @@ bool Gfx::ensureMapped(Surface& s, UserClientHost* host) {
 void Gfx::writeState(Surface& s) {
     uint32_t st[5] = {0, 0, s.seed, s.useCount, 0};
     if (s.hasHost()) { memcpy(s.hostBase() + s.stateOff, st, sizeof st); return; }
+    for (auto& v : s.views)
+        if (v.host && v.state && v.host->write) v.host->write(v.state, st, sizeof st);
     if (!s.owner || !s.statePtr || !s.owner->write) return;
     s.owner->write(s.statePtr, st, sizeof st);
 }
@@ -315,6 +341,10 @@ void Gfx::fillInfo(const Surface& s, UserClientHost* host, uint8_t* o) {
         auto it = s.maps.find(host);
         addr = it == s.maps.end() ? 0 : it->second;
         state = addr ? addr + s.stateOff : 0;
+    } else if (s.owner != host) {
+        const Surface::View* v = s.boundView(host);
+        addr = v ? v->addr : 0;
+        state = v ? v->state : 0;
     }
     if (cfg.v6 && cfg.info_v5) {
         // iOS 5 (9A334 IOSurfaceClient getters, read from guest code: client object = reply - 8): the iOS 6 block
@@ -474,6 +504,8 @@ void Gfx::dropHost(UserClientHost* host) {
     statePages.erase(host);
     for (auto it = surfaces.begin(); it != surfaces.end();) {
         Surface& s = *it->second;
+        for (auto& v : s.views)   // the task keeps the view mapped; its next host takes it up (Surface::views)
+            if (v.host == host) v.host = nullptr;
         if (s.hasHost()) {
             // Shared surfaces outlive the connection that made them while other tasks map them
             // (apps hand surfaces to the render server). The guest view stays mapped: the task may

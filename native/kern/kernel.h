@@ -257,4 +257,9 @@ template <class TP> TP deadline_once(Thread& th, TP d) {
 }  // namespace coop
 #endif
 
+#ifdef IOSUSER_SOFTMEM
+// mach.cpp: src->mem->share_range with src's other threads parked. Called with ipc.mu held.
+uint8_t* share_range_quiesced(Kernel& k, Task& src, uint32_t addr, uint32_t len);
+#endif
+
 }  // namespace kern

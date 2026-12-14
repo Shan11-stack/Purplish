@@ -3,6 +3,7 @@
 #include "kern/iokit/registry.h"
 
 #include <CommonCrypto/CommonDigest.h>
+#include <mach/mach.h>
 #include <stdlib.h>
 
 #include <algorithm>
@@ -1286,10 +1287,44 @@ PortRef Registry::port_of(Entry* e) {
 // ---- MIG server (iokit subsystem 2800) ----
 
 // Point a user-client host's memory functions at `t`'s address space.
-static void bindTaskMemory(UserClientHost& h, Task& t) {
+static void bindTaskMemory(UserClientHost& h, Task& t, Kernel& k) {
     mem::GuestMem* gm = t.mem;
     Task* st = &t;
     h.is64 = gm->is64;
+    h.space = gm;
+    h.pid = t.pid;
+#ifndef IOS_USER_SOFT_MMU
+    // Host alias of the enclosing host pages, as vm_remap share (mach.cpp) does for another task, but held by
+    // the caller instead of mapped into a task. Runs inside a handler call (ipc.mu held).
+    Kernel* kp = &k;
+    h.alias_range = [st, kp](uint32_t addr, uint32_t size, uint32_t* hlen_out, uint32_t* delta_out) -> void* {
+        mem::GuestMem* m = st->mem;
+        if (!m || !size || !m->is_mapped(addr)) return nullptr;
+        const uint32_t hp = m->host_page();
+        uint32_t hs = addr & ~(hp - 1), delta = addr - hs;
+        uint32_t hlen = (delta + size + hp - 1) & ~(hp - 1);
+#ifdef IOSUSER_SOFTMEM
+        uint8_t* src = share_range_quiesced(*kp, *st, hs, hlen);
+#else
+        (void)kp;
+        uint8_t* src = m->host_pages(hs);
+#endif
+        if (!src) return nullptr;
+        vm_address_t d = 0;   // vm_remap, not mach_vm_remap: the iOS SDK has no mach_vm.h (as guest_mem_soft.cpp)
+        vm_prot_t cur, max;
+        if (vm_remap(mach_task_self(), &d, (vm_size_t)hlen, 0, VM_FLAGS_ANYWHERE, mach_task_self(), (vm_address_t)src, FALSE,
+                     &cur, &max, VM_INHERIT_NONE) != KERN_SUCCESS)
+            return nullptr;
+#ifndef IOSUSER_SOFTMEM
+        m->note_exported(addr, size);   // the task's unmap must not zero the pages in place under the alias
+#endif
+        *hlen_out = hlen;
+        *delta_out = delta;
+        return (void*)(uintptr_t)d;
+    };
+#else
+    (void)k;
+#endif
     h.read = [gm](uint32_t a, void* d, size_t n) { return gm->read(a, d, n); };
     h.write = [gm](uint32_t a, const void* s, size_t n) { return gm->write(a, s, n); };
     h.map_anywhere = [gm, st](uint32_t size) {
@@ -1537,7 +1572,7 @@ void Registry::handle(Task& sender, std::unique_ptr<Message> mp, Entry* target, 
         for (auto& cls : target->classes)
             if (auto fit = factories().find(cls); fit != factories().end()) { f = fit->second; break; }
         c->client = f ? f(target->classes[0], type) : std::make_unique<StubClient>(target->classes[0]);
-        bindTaskMemory(c->host, sender);
+        bindTaskMemory(c->host, sender, k_);
         c->ownerPid = sender.pid;
         c->ownerMem = sender.mem;
         {
@@ -1660,7 +1695,7 @@ void Registry::handle(Task& sender, std::unique_ptr<Message> mp, Entry* target, 
             if (!f.host || f.mem != sender.mem) {
                 if (f.host) conn->client->hostGone(f.host.get());
                 f.host = std::make_unique<UserClientHost>(conn->host);
-                bindTaskMemory(*f.host, sender);
+                bindTaskMemory(*f.host, sender, k_);
                 f.mem = sender.mem;
             }
             caller = f.host.get();

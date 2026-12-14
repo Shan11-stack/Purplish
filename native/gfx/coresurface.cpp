@@ -307,7 +307,8 @@ struct CoreSurfaceClient : UserClient {
                 if (!s) return kIOReturnNotFound;
                 if (!stOut || outCap < kInfoSizeV1) return kIOReturnBadArgument;
                 if (!g->ensureMapped(*s, host)) return kIOReturnNoMemory;
-                uint32_t base = s->hasHost() ? (s->maps.count(host) ? s->maps[host] : 0) : s->address;
+                uint32_t base = s->hasHost() ? (s->maps.count(host) ? s->maps[host] : 0)
+                              : s->owner != host ? (s->viewOf(host) ? s->viewOf(host)->addr : 0) : s->address;
                 uint8_t info[kInfoSizeV1] = {};
                 auto put = [&](size_t o, uint32_t v) { memcpy(info + o, &v, 4); };
                 put(0x00, base);

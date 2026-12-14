@@ -511,16 +511,14 @@ typedef struct {
  * draws: a present or writeback from any context, a guest IOSurface unlock (gles_ios_surface_written),
  * and GLES_RECHECK_NS of time, the bound for CPU writes nothing announces.
  * With the shadow compare in place (gles_surface_matches_shadow) Home's surface check went 55 -> 26
- * us a draw, Settings' 22 -> 8 (iPhone 16 Pro, iOS 6.1.4). iPhone host only, like PURPLISH_GL_SHADOW;
+ * us a draw, Settings' 22 -> 8 (iPhone 16 Pro, iOS 6.1.4). All hosts (the Mac since 2026-12-14), like PURPLISH_GL_SHADOW;
  * PURPLISH_GL_RECHECK=0 compares at every draw again.
  */
 #define GLES_RECHECK_NS 4000000ull
 static uint64_t gles_check_epoch = 1;
-#ifndef GLES_HOST_EAGL2
-static int gles_recheck_on = 0;   /* measured on the iPhone host only (macOS, browser: as before) */
-#else
+/* -1: PURPLISH_GL_RECHECK, default on. iPhone first; the Mac host too since 2026-12-14 (Cover Flow re-uploaded
+ * every cover at every draw: half of backboardd's composite thread). */
 static int gles_recheck_on = -1;
-#endif
 static inline void gles_epoch_bump(void) { __atomic_add_fetch(&gles_check_epoch, 1, __ATOMIC_RELAXED); }
 void gles_ios_surface_written(void) { gles_epoch_bump(); }
 #define GLES_SURFACE_SNAP_BYTES 36
@@ -6419,20 +6417,39 @@ static int gles_surface_upload_1(GLESSurface *s, uint32_t fmt, uint8_t *pixels)
     case GLES_SURFACE_ARGB1555_TWIDDLED: {
         /* Into rows of BGRA bytes (the ES 2.0 host has no 1_5_5_5_REV type). The bind checked a
          * twiddled surface square, a power of two and its memory one run of w * h pixels. */
-        g_autofree uint8_t *in = g_memdup2(pixels, (size_t)w * h * 2);
-        for (unsigned y = 0; y < h; y++) {
-            for (unsigned x = 0; x < w; x++) {
-                size_t t = fmt == GLES_SURFACE_ARGB1555 ? (size_t)y * w + x : 0;
-                for (unsigned b = 0; fmt != GLES_SURFACE_ARGB1555 && (1u << b) < w; b++) {
-                    t |= (size_t)((y >> b) & 1) << (2 * b) | (size_t)((x >> b) & 1) << (2 * b + 1);
-                }
-                unsigned value = in[t * 2] | (in[t * 2 + 1] << 8);
-                uint8_t *p = pixels + ((size_t)y * w + x) * 4;
+        /* Table driven (Cover Flow re-uploads its twiddled covers at every draw on the Mac host, which has no
+         * shadow compare: the bit-by-bit Morton loop was half of backboardd's composite thread). Same output:
+         * a 1555 -> BGRA word table, and the twiddled index as the OR of y's bits spread to the even
+         * positions and x's to the odd ones (w <= 4096: the bind's size check). */
+        static uint32_t argb1555_bgra[65536];
+        static bool argb1555_ready;
+        if (!argb1555_ready) {
+            for (unsigned v = 0; v < 65536; v++) {
+                uint32_t word = v & 0x8000 ? 0xff000000u : 0;
                 for (unsigned c = 0; c < 3; c++) {
-                    unsigned component = (value >> (c * 5)) & 31;
-                    p[c] = (component << 3) | (component >> 2);
+                    unsigned component = (v >> (c * 5)) & 31;
+                    word |= (uint32_t)((component << 3) | (component >> 2)) << (8 * c);
                 }
-                p[3] = value & 0x8000 ? 255 : 0;
+                argb1555_bgra[v] = word;
+            }
+            argb1555_ready = true;
+        }
+        g_autofree uint8_t *in = g_memdup2(pixels, (size_t)w * h * 2);
+        g_autofree uint32_t *spread = NULL;
+        if (fmt != GLES_SURFACE_ARGB1555) {
+            spread = g_new(uint32_t, w);
+            for (unsigned i = 0; i < w; i++) {
+                uint32_t s = 0;
+                for (unsigned b = 0; (1u << b) < w; b++) s |= ((i >> b) & 1u) << (2 * b);
+                spread[i] = s;
+            }
+        }
+        for (unsigned y = 0; y < h; y++) {
+            uint8_t *row = pixels + (size_t)y * w * 4;
+            for (unsigned x = 0; x < w; x++) {
+                size_t t = spread ? (size_t)(spread[y] | spread[x] << 1) : (size_t)y * w + x;
+                uint32_t word = argb1555_bgra[in[t * 2] | (in[t * 2 + 1] << 8)];
+                memcpy(row + (size_t)x * 4, &word, 4);   /* bytes B, G, R, A (little endian) */
             }
         }
         break;
@@ -6653,11 +6670,7 @@ static void gles_trace_surface(CPUState *cpu, const GLESSurface *s,
  * glTexImage2D when guest memory still holds exactly that (a full compare, not a hash). Anything else
  * that writes the texture drops the shadow (gles_surface_forget); a render target is never reloaded.
  */
-#ifndef GLES_HOST_EAGL2
-static int gles_shadow_on = 0;    /* measured on the iPhone host only (macOS, browser: as before) */
-#else
-static int gles_shadow_on = -1;
-#endif
+static int gles_shadow_on = -1;   /* PURPLISH_GL_SHADOW, default on (iPhone first; the Mac host too since 2026-12-14) */
 
 static int gles_surface_reload(GLESSurface *s)
 {

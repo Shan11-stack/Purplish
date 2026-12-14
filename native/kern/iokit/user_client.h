@@ -31,6 +31,15 @@ struct UserClientHost {
     // several tasks. unmap_shared drops one task's view.
     std::function<uint32_t(void* host_ptr, uint32_t size)> map_shared;
     std::function<void(uint32_t addr, uint32_t size)> unmap_shared;
+    // A host alias of [addr, addr+size) of this task's memory: the same pages, kept after the task unmaps
+    // them (xnu: an IOSurface wrapped over client memory holds the client's pages in its memory descriptor;
+    // Cover Flow unmaps its buffer right after wrapping it). Returns the host-page-aligned alias (munmap
+    // it with *hlen bytes) and sets *delta to addr's offset in it; null on failure.
+    std::function<void*(uint32_t addr, uint32_t size, uint32_t* hlen, uint32_t* delta)> alias_range;
+    // Which task this host is bound to (its address space and pid): hosts of one task over several connections
+    // (a surface handed to the render server again comes on a new connection) can share what was mapped there.
+    const void* space = nullptr;
+    int pid = 0;
 #ifdef IOS_USER_SOFT_MMU
     // ios-web: map_shared for a MemObject (contiguous frames), shared, not copied. Returns the guest address or 0.
     std::function<uint32_t(const std::shared_ptr<mem::MemObject>& obj, uint32_t size)> map_object;

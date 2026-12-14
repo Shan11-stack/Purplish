@@ -492,7 +492,7 @@ static int32_t insert_at(Kernel& k, Task& t, uint32_t name, Right r) {
 // Cydia hung in @synchronized behind a lock its worker had released, or crashed on a bad frame pointer,
 // while backboardd remapped its CoreAnimation memory (whole 16K host pages, neighbours included).
 // Park src's other threads first, as fork does. Called with ipc.mu held (kernel_mig).
-static uint8_t* share_range_quiesced(Kernel& k, Task& src, uint32_t addr, uint32_t len) {
+uint8_t* share_range_quiesced(Kernel& k, Task& src, uint32_t addr, uint32_t len) {
     std::unique_lock<std::mutex> lk(k.ipc.mu, std::adopt_lock);
     k.fork_quiesce(src, true, lk);
     uint8_t* p = src.mem ? src.mem->share_range(addr, len) : nullptr;

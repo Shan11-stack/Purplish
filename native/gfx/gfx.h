@@ -66,6 +66,29 @@ struct Surface {
     UserClientHost* owner = nullptr;  // whose address space holds the pixels
     uint32_t address = 0;             // guest address in owner (0 = not yet backed)
     uint32_t statePtr = 0;            // guest address of the shared state block in owner
+    // A wrapped surface holds the owner's pages itself (xnu's memory descriptor): a host alias made when the
+    // owner first maps it (UserClientHost::alias_range), so it outlives the owner's own mapping (Cover Flow
+    // unmaps its buffer right after wrapping). Another task that looks the surface up (the render server)
+    // gets the alias mapped, shared, and a state block of its own there.
+    std::shared_ptr<uint8_t> wrapAlias;   // munmap on last reference
+    uint32_t wrapAliasLen = 0, wrapDelta = 0;
+    // One view per task, not per connection: the render server gets an app's surface again on a new connection
+    // each time the app hands it over, and mapping it anew each time leaked 512 KB of its address space per
+    // handover. A view outlives its connection (host = null) and is taken up by the task's next host; the guest
+    // mapping stays until the task exits, as for shared surfaces. Task = address space + pid (an exec keeps
+    // both but no task holding a surface view execs).
+    struct View { UserClientHost* host = nullptr; const void* space = nullptr; int pid = 0; uint32_t addr = 0, state = 0; };
+    std::vector<View> views;
+    View* viewOf(UserClientHost* h) {
+        for (auto& v : views) if (v.host == h) return &v;
+        for (auto& v : views)
+            if (!v.host && v.space && v.space == h->space && v.pid == h->pid) { v.host = h; return &v; }
+        return nullptr;
+    }
+    const View* boundView(const UserClientHost* h) const {   // after ensureMapped bound one
+        for (auto& v : views) if (v.host == h) return &v;
+        return nullptr;
+    }
     uint32_t seed = 1, useCount = 0, refs = 1;
     std::map<std::string, std::string> values;  // IOSurfaceSetValue: key -> serialized XML value
     // IOSurfacePlaneInfo (planar formats such as '420v'): offsets are from the surface base.
