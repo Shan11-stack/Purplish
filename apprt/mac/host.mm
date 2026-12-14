@@ -881,6 +881,9 @@ extern "C" void purplish_host_launch(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g_t0 = t.tv_sec + t.tv_nsec / 1e9;
     NSString* as = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
     g_base = std::string(as.UTF8String) + "/Purplish";
+    // PURPLISH_STATE_DIR: a separate state folder (packages, run.log, purplish.env), so a test run leaves the
+    // normal one alone.
+    if (const char* sd = getenv("PURPLISH_STATE_DIR"); sd && *sd) g_base = sd;
     std::error_code ec;
     std::filesystem::create_directories(g_base, ec);
     // purplish.env first: it may say where the log goes (PURPLISH_LOG=- keeps the terminal's stderr).
