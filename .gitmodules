@@ -1,0 +1,4 @@
+[submodule "external-sources/dynarmic"]
+	path = external-sources/dynarmic
+	url = https://github.com/olliemunday/dynarmic.git
+	branch = purplish

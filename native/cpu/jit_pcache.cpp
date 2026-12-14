@@ -1,5 +1,5 @@
 // Persistent JIT block cache for A64 and A32 guests: dynarmic hooks in external-sources/dynarmic
-// src/dynarmic/backend/arm64/pcache.h (patches native/cpu/dynarmic-a64-pcache.patch, dynarmic-a32-pcache.patch).
+// src/dynarmic/backend/arm64/pcache.h (in the olliemunday/dynarmic fork).
 // A32 blocks only come from page-table mode (the phone, or IOSUSER_PT=1 on the Mac): fastmem blocks carry patch
 // sites with host addresses and are never recorded.
 //

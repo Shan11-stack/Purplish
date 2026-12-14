@@ -1,5 +1,6 @@
 /devices/
-/external-sources/
+/external-sources/*
+!/external-sources/dynarmic
 build/
 build-*/
 __pycache__/

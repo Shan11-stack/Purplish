@@ -24,11 +24,11 @@ folders at any time, and the next build makes them again.
 tools/fetch-external-sources.sh
 ```
 
-This puts three trees in `external-sources/`, which git ignores:
+This sets up three trees in `external-sources/`. `dynarmic` is a git submodule; the others are cloned and git ignores them:
 
 | Tree | Source | Used for |
 |---|---|---|
-| `dynarmic` | [azahar-emu/dynarmic](https://github.com/azahar-emu/dynarmic) `a466015`, plus `native/cpu/dynarmic-purplish.patch` and `native/cpu/oaknut-purplish.patch` | The CPU emulator (required) |
+| `dynarmic` | [olliemunday/dynarmic](https://github.com/olliemunday/dynarmic) branch `purplish` (a git submodule: [azahar-emu/dynarmic](https://github.com/azahar-emu/dynarmic) `a466015` plus Purplish's changes; its oaknut is [olliemunday/oaknut](https://github.com/olliemunday/oaknut)) | The CPU emulator (required) |
 | `StikJIT` | [StikDebug/StikJIT](https://github.com/StikDebug/StikJIT) `a9ccad9` | The app's built-in JIT helper (optional: without it the app needs StikDebug for JIT) |
 | `speex` | [xiph/speex](https://github.com/xiph/speex) 1.2.1 | The Siri stand-in's audio decoder (optional) |
 

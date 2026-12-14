@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """jitscan: where JIT'd guest code spends host time, by kind of host instruction.
 
-Inputs (from ios-user built with native/cpu/dynarmic-blockmap.patch):
+Inputs (from ios-user built with the dynarmic fork (block map dump)):
   pass 1: IOSUSER_JIT_BLOCKMAP=<map>  + macOS `sample <pid> <s> 1 -file <sample.txt>` while the workload runs
   pass 2: IOSUSER_JIT_DUMPPC=<pcs>    stderr saved to <dump.log> (same workload; `jitscan.py pcs` prints the list)
 
