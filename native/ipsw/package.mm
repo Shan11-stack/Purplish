@@ -46,6 +46,14 @@ static const Firmware kFirmware[] = {
      "b5fae2d8574262151e3f26ef61fa7527df9e8958455b90b4ef76d2a7e21a53944576926a",
      "5203eb92667cfe7fe1aa312f39d1d6607817043ec45377c9f722232c4189a078",
      "551f456d1ac01141dd5592f6c3d98119"},
+    // iPod touch 5th generation, bring-up. "Keys:BrightonMaps_10B329_(iPod5,1)" from api.ipsw.me/v4/keys/ipsw/iPod5,1/10B329
+    // (RootFS 048-2630-005.dmg); URL, size, SHA-1 (9cd17c39294c62447c2a6ef2e4e9445b98ce88a4) from api.ipsw.me/v4/ipsw/iPod5,1/10B329.
+    {"ios6.1.3", "iPod5,1", "6.1.3", "10B329", "n78ap",
+     "https://secure-appldnld.apple.com/iOS6.1/091-2520.20130319.5gty7/iPod5,1_6.1.3_10B329_Restore.ipsw",
+     "iPod5,1_6.1.3_10B329_Restore.ipsw", 936891855ull,
+     "aa23f0364efebf0c77ef4420216dcda0256798bd14ff5fced864200a102ec735502cdd10",
+     "e039c307d615f52a9e180c6d7428738ea1bc6b49764ff49a753f819b8b4117c8",
+     "279170402e901186de4d80806870bc04"},
     // iPhone 3GS, bring-up. "Keys:BrightonMaps_10B329_(iPhone2,1)" from api.ipsw.me/v4/keys/ipsw/iPhone2,1/10B329 (RootFS
     // 048-2484-005.dmg); URL, size, SHA-1 (15e92a89ff3caf51523962fdb125e918d78c1807) from api.ipsw.me/v4/ipsw/iPhone2,1/10B329.
     {"ios6.1.3", "iPhone2,1", "6.1.3", "10B329", "n88ap",

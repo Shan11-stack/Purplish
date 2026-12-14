@@ -107,6 +107,13 @@ struct PhoneSpec: Hashable {
                                        screenW: 49.9, screenH: 74.9, screenTop: 18.05, homeD: 10.0, homeY: 101.2,
                                        earY: 0, earW: 0, earH: 0, camDX: 0, camDY: 0, camD: 0, band: 0.75,
                                        screenPx: CGSize(width: 320, height: 480), bodyUnits: 4.6835, bodyMidY: 0)
+    /// iPod touch 5th generation: Apple dimensional drawing, as built in 3d/3d-gather/ipod-touch-5g-a1421/model (NOTES.md;
+    /// 1 unit = 23.70 mm): body 58.57 x 123.40, display 49.92 x 88.61 centred (17.395 from the top), Home 10.20 at 114.36,
+    /// no earpiece, front camera 1.95 at 7.89 from the top.
+    static let ipodtouch5g = PhoneSpec(bodyW: 58.57, bodyH: 123.40, corner: 9.0,
+                                       screenW: 49.92, screenH: 88.61, screenTop: 17.395, homeD: 10.20, homeY: 114.36,
+                                       earY: 7.89, earW: 0, earH: 0, camDX: 0, camDY: 0, camD: 1.95, band: 0.75,
+                                       screenPx: CGSize(width: 640, height: 1136), bodyUnits: 5.2068, bodyMidY: 0)
     /// iPad mini (1st gen, Wi-Fi): Apple dimensional drawing, as built in 3d/3d-gather/ipad-mini-1-wifi/model (NOTES.md;
     /// 1 unit = 23.71 mm): body 134.7 x 200.1, display window 121.3 x 161.2 at 19.5 from the top (the display quad),
     /// Home 10.0 at 190.5, no earpiece, front camera 2.4 at 10.7 from the top. band: 0.85 front chamfer.

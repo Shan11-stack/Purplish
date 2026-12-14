@@ -412,6 +412,16 @@ final class EmuModel: ObservableObject {
                   colors: [DeviceColor(name: "Space Gray", model: "iphone5s_spacegray", swatch: 0x86878b, front: 0x0a0a0a),
                            DeviceColor(name: "Silver", model: "iphone5s_silver", swatch: 0xd8d9d8, front: 0xf4f4f5),
                            DeviceColor(name: "Gold", model: "iphone5s_gold", swatch: 0xdcc6aa, front: 0xf4f4f5)]),
+        // iPod touch 5th generation (iPod5,1): iOS 6.1.3 (bring-up). Six colourways (3d/ipodtouch5g_*; built by
+        // 3d/3d-gather/ipod-touch-5g-a1421/model/build.py).
+        DeviceDef(id: "n78ap", name: "iPod touch 5G", os: "6.1.3", model: "ipodtouch5g_slate", profile: "ios6.1.3:n78ap",
+                  spec: .ipodtouch5g, beta: true,
+                  colors: [DeviceColor(name: "Black & Slate", model: "ipodtouch5g_slate", swatch: 0x45474b, front: 0x0b0b0c),
+                           DeviceColor(name: "White & Silver", model: "ipodtouch5g_silver", swatch: 0xc8c9cb, front: 0xf3f3f1),
+                           DeviceColor(name: "Pink", model: "ipodtouch5g_pink", swatch: 0xdd7a86, front: 0xf3f3f1),
+                           DeviceColor(name: "Yellow", model: "ipodtouch5g_yellow", swatch: 0xe6d94a, front: 0xf3f3f1),
+                           DeviceColor(name: "Blue", model: "ipodtouch5g_blue", swatch: 0x2b9fd0, front: 0xf3f3f1),
+                           DeviceColor(name: "(PRODUCT)RED", model: "ipodtouch5g_red", swatch: 0xd0202a, front: 0xf3f3f1)]),
         // iPad mini (1st gen, Wi-Fi): iOS 6.1.3 (bring-up). Two colourways (3d/3d-gather/ipad-mini-1-wifi/model/ipadmini1_*.usdz).
         DeviceDef(id: "p105ap", name: "iPad mini", os: "6.1.3", model: "ipadmini1_slate", profile: "ios6.1.3:p105ap", spec: .ipadmini,
                   beta: true,

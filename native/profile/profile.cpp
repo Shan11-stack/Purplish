@@ -79,6 +79,15 @@ static const Device kDevices[] = {
      "arm64", 0, 0x37a09642, 1300000000, "AppleCS42L65Audio", "AppleVXD390",
      "AppleCS35L19Audio:Speaker:inpt*=spV0/spI0/spP0/spB0/spV1/spI1/spP1/spB1 AppleCS42L65Audio:Voice:glob=ap2v/ap2d "
      "AppleCS42L65Audio:Reference:glob=ap2x", 2, "Codec", true, nullptr, true, false, true},
+    // iPod touch 5th generation (iPod5,1), 32 GB black & slate (iOS 6.1.3 bring-up). 640x1136 retina, 512 MB, A5
+    // (S5L8942X: 32 nm dual Cortex-A9, armv7, 800 MHz, 1 MB L2), 1030 mAh. From the 10B329 n78ap DeviceTree (pmu,d1881,
+    // spi2/audio-codec audio-control,cs42l81 with mic4-intmic 'imic', one cs35l19 speaker amp on mca0, mca1/audio-codec-voice,
+    // vxd,s5l8940x). No baseband. Audio shaped like the iPad mini's (same codec + Speaker amp).
+    {"n78ap", "N78AP", "iPod5,1", "N78AP", "N78DEV", "MD723", "B", "s5l8942x", "RELEASE_ARM_S5L8942X",
+     640, 1136, 512, 1048576, "AppleD1881PMUPowerSource", 1030, nullptr,
+     "armv7", 9, 0x96077ef1, 800000000, "AppleCS42L81Audio", "AppleVXD390",
+     "AppleCS35L19Audio:Speaker:inpt*=spV0/spI0/spP0/spB0/spV1/spI1/spP1/spB1 AppleCS42L81Audio:Voice:glob=ap2v", 2, "Codec",
+     false, "inpt=imic", false, true},
     // iPad mini (Wi-Fi, iPad2,5), 16 GB black (iOS 6.1.3 bring-up). 768x1024 at scale 1, 512 MB, A5 (S5L8942X: 32 nm
     // dual Cortex-A9, armv7, 1 GHz, 1 MB L2). From the 10B329 p105ap DeviceTree (pmu,d1946, spi2/audio-codec
     // audio-control,cs42l81 with dmic1a-intmic 'imic', two cs35l19 speaker amps, vxd,s5l8940x) and kernelcache
