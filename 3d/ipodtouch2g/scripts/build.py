@@ -23,14 +23,18 @@ R = 9.5                               # outline corner radius (estimate, 9-10)
 YW = 2.0                              # depth of the widest line (front edge flares out to it, back rolls in from it)
 LIP_D, LIP_W = 1.2, 1.0               # bezel: flare inset seen from the front, flat front lip width
 GLASS_D = LIP_D + LIP_W               # glass edge inset from the outline (2.2)
-GLASS_Y, DISP_Y, BACKING_Y = 0.10, 0.05, 0.08   # depths of black glass / display / display backing; screen_glass at 0
-CAP_Y = 0.9                           # hidden floor under the glass
+GLASS_Y = 0.10                        # depth of the front glass plane (black glass, screen_glass, Home button rim)
+GLASS_T = 1.0                         # glass thickness (as iphone3g / iphone3gs)
+DISP_Y = GLASS_Y + GLASS_T + 0.05     # display, 1.05 behind the glass front (as iphone3g / iphone3gs)
+PIT_Y = DISP_Y + 0.02                 # matt black floor round (and under) the display: lcd_surround
+CAP_Y = 0.9                           # hidden floor under the glass (the LCD well goes deeper)
 # back shape: depth = YW + E(inset) * (DOME_A + DOME_C * (1-|x/a|^NX) * (1-|z/b|^NZ)), E = edge roll over R mm
 ROLL_P, DOME_A, DOME_C, NX, NZ = 3.0, 4.0, 2.5, 2.9, 3.5
 END_K, END_L = 0.36, 12.0               # top and bottom ends roll softer: depth eased over the last END_L mm (cubic:
                                         # curvature stays continuous, no kink line across the mirror back)
 SCREEN_W, SCREEN_H = 49.9, 74.9       # active display, centred
-OPEN_W, OPEN_H = 51.4, 76.4           # LCD opening (estimate)
+LCD_BORDER = 0.35                     # black border between the display and the edge of the clear window, each side
+WIN_W, WIN_H = SCREEN_W + 2 * LCD_BORDER, SCREEN_H + 2 * LCD_BORDER   # clear window 50.6 x 75.6 (iphone3g: 50.57 x 75.50)
 HOME_R, HOME_Z, HOME_DIMPLE = 5.0, -b + 9.8, 0.45
 KEY_Y0, KEY_Y1, KEY_PROUD = 2.0, 4.1, 0.4      # keys span depth 2.0..4.1, 0.4 proud
 LOCK_X0, LOCK_LEN = -a + 11.5, 9.8             # sleep key on the top edge, left seen from the front
@@ -49,7 +53,7 @@ BOX_R, BOX_LINE, CAP_TEXT, CAP_H = 0.9, 0.28, "8GB", 2.0   # corner radius, line
 REG_L1 = "Designed by Apple in California   Assembled in China   Model No.: A1288"
 REG_L2 = "EMC No.: 2341   FCC ID: BCGA1288   IC ID: 579C-A1288"     # no serial number: differs per unit
 REG_W, REG_Z1, REG_Z2 = 34.8, -34.8, -36.3      # line 1 width (line 2: same letter size), line centres
-MARKS_W, MARKS_H, MARKS_Z = 27.5, 3.2, -40.7    # regulatory mark row
+MARKS_W, MARKS_H, MARKS_Z = 27.5, 4.1, -40.7    # regulatory mark row (height: the bin, the tallest mark)
 SHEET_OFF, SHEET_STEP = 0.04, 1.5     # back sheets: height above the back, longest edge before they follow the curve
 
 # ---- shape functions -------------------------------------------------------------------------------------------
@@ -134,7 +138,8 @@ M_CHROME = material("Chrome_Bezel", (0.86, 0.86, 0.88), 1.0, 0.07)
 M_DARK = material("Port_Dark", (0.012, 0.012, 0.013), 0.0, 0.7)
 M_GLASS = material("Glass_Black", (0.004, 0.004, 0.005), 0.0, 0.03)
 M_DISPLAY = material("Display", (0.005, 0.005, 0.006), 0.0, 0.5)             # dark LCD, the app puts the screen here
-M_BACKING = material("Display_Backing", (0.008, 0.008, 0.009), 0.0, 0.6)
+M_SURROUND = material("LCD_Surround_Black", (0.001, 0.001, 0.001), 0.0, 1.0)   # as iphone3g lcd_surround: matte, no
+M_SURROUND.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0.0   # specular
 M_SGLASS = material("Glass", (0, 0, 0), 0.0, 0.02, alpha=0.25, blended=True)  # as siblings: drawn additive by the app
 M_HOME = material("Button_Black", (0.005, 0.005, 0.0055), 0.0, 0.16)   # as iphone3g
 M_ICON = material("Home_Icon", (0.20, 0.20, 0.21), 0.0, 0.45)   # as iphone3g HomeButton_Icon_Grey
@@ -213,7 +218,16 @@ assert len(verts) == sum(len(set(r)) for r in rings) + (SHORT_N - 1) * (LONG_N -
 for i in range(SHORT_N):
     for j in range(LONG_N):
         add_face((grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]), STEEL)
-faces.append(tuple(rings[0])); fmat.append(DARK)                 # hidden floor under the glass
+# Hidden floor under the glass, with the LCD well sunk into it (the lcd_surround tray sits inside the well).
+WELL_W, WELL_H, WELL_Y = WIN_W / 2 + 0.1, WIN_H / 2 + 0.1, PIT_Y + 0.05
+well = [(-WELL_W, -WELL_H), (WELL_W, -WELL_H), (WELL_W, WELL_H), (-WELL_W, WELL_H)]
+wt = [vert(x, z, CAP_Y) for x, z in well]; wb = [vert(x, z, WELL_Y) for x, z in well]
+fl_idx = rings[0] + wt
+for t in tessellate_polygon([[Vector((verts[i].x, verts[i].z, 0)) for i in rings[0]], [Vector((x, z, 0)) for x, z in well]]):
+    faces.append(tuple(fl_idx[k] for k in t)); fmat.append(DARK)
+for k in range(4):
+    faces.append((wt[k], wt[(k + 1) % 4], wb[(k + 1) % 4], wb[k])); fmat.append(DARK)
+faces.append(tuple(wb)); fmat.append(DARK)
 body = new_object("Body", verts, faces, [M_STEEL, M_CHROME, M_DARK], fmat, smooth=True,
                   sharp_rings=(rings[0], rings[1]))
 clean = body.copy(); clean.data = body.data.copy()               # normals source after the port cuts (not linked)
@@ -253,8 +267,9 @@ HOLE_R, HOLE_N = HOME_R + 0.04, 48      # hairline seam: button sits flush in th
 outer = ring(GLASS_D)
 hole = [(HOLE_R * math.cos(2 * math.pi * k / HOLE_N), HOME_Z + HOLE_R * math.sin(2 * math.pi * k / HOLE_N))
         for k in range(HOLE_N)]
-gv = [P(x, GLASS_Y, z) for x, z in outer + hole]
-tris = tessellate_polygon([[Vector((x, z, 0)) for x, z in outer], [Vector((x, z, 0)) for x, z in hole]])
+window = [(-WIN_W / 2, -WIN_H / 2), (WIN_W / 2, -WIN_H / 2), (WIN_W / 2, WIN_H / 2), (-WIN_W / 2, WIN_H / 2)]
+gv = [P(x, GLASS_Y, z) for x, z in outer + hole + window]         # black glass: holes for the Home button and the screen
+tris = tessellate_polygon([[Vector((x, z, 0)) for x, z in loop] for loop in (outer, hole, window)])
 gf = [tuple(t) for t in tris]; gm = [0] * len(gf)
 w0 = len(gv); gv += [P(x, CAP_Y, z) for x, z in hole]             # well wall down to the hidden floor
 gf += [(N + k, N + (k + 1) % HOLE_N, w0 + (k + 1) % HOLE_N, w0 + k) for k in range(HOLE_N)]; gm += [1] * HOLE_N
@@ -279,9 +294,20 @@ def quad(name, w, h, dep, mat, uv=False):
             co = ob.data.vertices[loop.vertex_index].co
             layer.data[loop.index].uv = ((co.x + w / 2) / w, (co.z + h / 2) / h)
     return ob
+# Screen stack as on iphone3g / iphone3gs: the clear window (screen_glass) is 0.35 mm larger than the display on each
+# side and lies in the glass plane; the display sits 1.05 mm behind the glass front. The border round the display and
+# the window wall (the 1 mm edge of the glass) are matt black: lcd_surround, a tray from the glass plane down to just
+# behind the display. Matt, not glass: a glossy wall catches the lights as a bright hairline round the screen.
 display = quad("display", SCREEN_W, SCREEN_H, DISP_Y, M_DISPLAY, uv=True)
-quad("screen_glass", SCREEN_W, SCREEN_H, 0.0, M_SGLASS, uv=True)
-quad("display_backing", OPEN_W, OPEN_H, BACKING_Y, M_BACKING)
+quad("screen_glass", WIN_W, WIN_H, GLASS_Y, M_SGLASS, uv=True)
+sv = [P(x, dep, z) for dep in (GLASS_Y, PIT_Y) for x, z in window]
+surround = new_object("lcd_surround", sv, strip(0, 4, 4) + [(4, 5, 6, 7)], [M_SURROUND])
+bm = bmesh.new(); bm.from_mesh(surround.data)                     # walls face the screen centre, floor faces -Y
+for f in bm.faces:
+    c = f.calc_center_median()
+    want = Vector((0, -1, 0)) if abs(f.normal.y) > 0.5 else Vector((-c.x, 0, -c.z))
+    if f.normal.dot(want) < 0: f.normal_flip()
+bm.to_mesh(surround.data); bm.free()
 
 # ---- Home button: the iphone3g sibling's own button (same dish and glyph), scaled to the 2G's dia 10.0 -----------
 # Appended from 3d/iphone3g/iphone3g.blend so the Home button looks the same as on the iPhone 3G/3GS models.
@@ -405,8 +431,33 @@ ant = new_object("AntennaWindow", av, af, [M_ANT], smooth=True)
 face_towards(ant, (0, 1, 0))
 
 NUM = r'[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?'
-def parse_path(d):                    # SVG path (M L H V C S Z, abs/rel) -> closed subpaths of cubic segments
-    toks = re.findall(r'[MmLlHhVvCcSsZz]|' + NUM, d)
+def arc_segs(p0, rx, ry, phi, large, sweep, p1):   # SVG elliptical arc -> cubic segments (SVG 1.1, F.6.5)
+    if (p1 - p0).length < 1e-12 or rx == 0 or ry == 0: return []
+    rx, ry = abs(rx), abs(ry); cp, sn = math.cos(math.radians(phi)), math.sin(math.radians(phi))
+    dx, dy = (p0.x - p1.x) / 2, (p0.y - p1.y) / 2
+    x1, y1 = cp * dx + sn * dy, -sn * dx + cp * dy
+    lam = (x1 / rx) ** 2 + (y1 / ry) ** 2
+    if lam > 1: rx *= math.sqrt(lam); ry *= math.sqrt(lam)
+    q = max(0.0, (rx * ry) ** 2 - (rx * y1) ** 2 - (ry * x1) ** 2) / ((rx * y1) ** 2 + (ry * x1) ** 2)
+    co = math.sqrt(q) * (-1 if large == sweep else 1)
+    cx1, cy1 = co * rx * y1 / ry, -co * ry * x1 / rx
+    cx, cy = cp * cx1 - sn * cy1 + (p0.x + p1.x) / 2, sn * cx1 + cp * cy1 + (p0.y + p1.y) / 2
+    t0 = math.atan2((y1 - cy1) / ry, (x1 - cx1) / rx); t1 = math.atan2((-y1 - cy1) / ry, (-x1 - cx1) / rx)
+    dt = t1 - t0
+    if sweep and dt < 0: dt += 2 * math.pi
+    if not sweep and dt > 0: dt -= 2 * math.pi
+    n = max(1, math.ceil(abs(dt) / (math.pi / 2) - 1e-9)); h = dt / n; k = 4 / 3 * math.tan(h / 4)
+    pt = lambda t: Vector((cx + rx * math.cos(t) * cp - ry * math.sin(t) * sn, cy + rx * math.cos(t) * sn + ry * math.sin(t) * cp))
+    dv = lambda t: Vector((-rx * math.sin(t) * cp - ry * math.cos(t) * sn, -rx * math.sin(t) * sn + ry * math.cos(t) * cp))
+    out = []
+    for j in range(n):
+        a0, a1 = t0 + j * h, t0 + (j + 1) * h
+        out.append((pt(a0), pt(a0) + dv(a0) * k, pt(a1) - dv(a1) * k, pt(a1)))
+    out[0] = (p0.copy(),) + out[0][1:]; out[-1] = out[-1][:3] + (p1.copy(),)
+    return out
+
+def parse_path(d):                    # SVG path (M L H V C S A Z, abs/rel) -> subpaths of cubic segments
+    toks = re.findall(r'[MmLlHhVvCcSsAaZz]|' + NUM, d)
     subs, segs, cur, start, prev_c2, cmd, i = [], [], Vector((0, 0)), Vector((0, 0)), None, None, 0
     def num():
         nonlocal i
@@ -434,6 +485,10 @@ def parse_path(d):                    # SVG path (M L H V C S Z, abs/rel) -> clo
             x = num(); line_to(Vector((x + cur.x if rel else x, cur.y)))
         elif c == 'v':
             y = num(); line_to(Vector((cur.x, y + cur.y if rel else y)))
+        elif c == 'a':
+            rx, ry, phi, large, sweep = num(), num(), num(), num(), num(); p = Vector((num(), num()))
+            if rel: p += cur
+            segs.extend(arc_segs(cur, rx, ry, phi, bool(large), bool(sweep), p)); cur = p.copy(); prev_c2 = None
         elif c in 'cs':
             if c == 'c':
                 c1 = Vector((num(), num()))
@@ -556,20 +611,80 @@ _, w2, _ = fl.text(REG_L2, 0, REG_Z2 - REG_Z1, k=k1)
 print("REPORT text lines: %.2f and %.2f mm wide, letters %.2f mm high (Inter, size %.3f)" % (w1, w2, h1, k1))
 sheet("Text_Regulatory", fl.v, fl.f, REG_Z1)
 
-# Regulatory marks, drawn by hand as simple line shapes (FCC, crossed-out bin, C-tick with supplier code, CE, alert
-# sign), left to right as on the A1318 photo; laid out in the A1318 row's mm (28.2 wide), scaled to MARKS_W.
-fl = Flat(); LW = 0.30
-fl.stroke([(-14.0, -1.6), (-14.0, 1.6)], LW); fl.stroke([(-14.0, 1.45), (-12.3, 1.45)], LW); fl.stroke([(-14.0, 0.1), (-12.7, 0.1)], LW)   # F
-fl.arc(-10.45, 0, 1.5, 42, 318, LW); fl.arc(-10.05, 0, 0.82, 50, 310, LW)                                                              # C, C
-fl.stroke([(-7.55, -1.6), (-4.25, 1.6)], 0.24); fl.stroke([(-7.55, 1.6), (-4.25, -1.6)], 0.24)                                         # bin
-fl.stroke([(-6.85, 0.8), (-6.6, -1.0), (-5.2, -1.0), (-4.95, 0.8)], 0.22); fl.stroke([(-7.1, 0.95), (-4.7, 0.95)], 0.22)
-fl.stroke([(-6.2, 1.25), (-5.6, 1.25)], 0.22); fl.disc(-5.35, -1.3, 0.26)
-fl.arc(-1.4, 0, 1.5, 70, 375, LW); fl.stroke([(-2.25, 0.05), (-1.55, -0.75), (-0.05, 1.45)], LW)                                       # C-tick
-fl.text("N122", 2.35, 0.72, height=0.95); fl.text("Z844", 2.35, -0.72, height=0.95)
-fl.arc(6.2, 0, 1.5, 62, 298, LW)                                                                                                     # CE
-fl.arc(9.0, 0, 1.5, 62, 298, LW); fl.stroke([(7.6, 0), (8.75, 0)], LW)
-fl.arc(12.5, 0, 1.5, 0, 360, 0.24, 36); fl.arc(12.5, 0, 1.08, 0, 360, 0.2, 28)                                                       # alert
-fl.stroke([(12.5, 0.68), (12.5, -0.22)], 0.3); fl.disc(12.5, -0.62, 0.17, 10)
+# Regulatory marks, left to right as on the A1318 photo: FCC, crossed-out bin, C-tick with supplier code, CE, alert
+# sign. On the device they are engraved as outlines of the artwork (line about 0.13 mm), so each SVG's contours are
+# drawn as thin lines. FCC, bin and CE are the real marks (logos/*.svg, see credits.txt); the alert sign is a plain
+# circled exclamation mark SVG; there is no free C-tick SVG, so that one stays drawn by hand.
+# Laid out in the A1318 row's mm (28.2 wide; sizes and centres measured on that photo), scaled to MARKS_W.
+MARK_LINE = 0.13
+def svg_paths(svg):                   # -> one list of subpaths per <path>
+    text = open(os.path.join(HERE, "logos", svg)).read()
+    return [parse_path(d) for d in re.findall(r'\sd="([^"]+)"', text)]
+def flatten(sub, tol):                # cubic segments -> points (no repeated end point), chord error under tol
+    pts = []
+    for p0, c1, c2, p1 in sub:
+        dev = max((c1 - (p0 + (p1 - p0) / 3)).length, (c2 - (p0 + (p1 - p0) * 2 / 3)).length)
+        n = max(1, min(24, math.ceil(math.sqrt(dev * 0.75 / tol))))
+        for j in range(n):
+            t = j / n; u = 1 - t
+            pts.append(p0 * u ** 3 + c1 * 3 * u * u * t + c2 * 3 * u * t * t + p1 * t ** 3)
+    pts.append(sub[-1][3].copy())
+    out = []
+    for q in pts:
+        if not out or (q - out[-1]).length > 1e-6: out.append(q)
+    closed = len(out) > 2 and (out[0] - out[-1]).length < 1e-6
+    if closed: out.pop()
+    return out, closed
+def side(pts, off, closed):           # polyline moved `off` to its left (round shapes and straight lines only)
+    n = len(pts); out = []
+    for k, p in enumerate(pts):
+        pa = pts[k - 1] if (closed or k > 0) else p; pb = pts[(k + 1) % n] if (closed or k < n - 1) else p
+        t = (pb - pa).normalized()
+        out.append(p + Vector((-t.y, t.x)) * off)
+    return out
+def mark(fl, svg, cx, height, skip=(), stroke=None):
+    """Draws the outline of an SVG's shapes, `height` mm high, centred on (cx, 0). `stroke`: the SVG draws centre lines
+    of that width (in its own units) instead of filled shapes; they are widened first. `skip`: subpath numbers left out."""
+    subs = [s for path in svg_paths(svg) for s in path]
+    subs = [s for i, s in enumerate(subs) if i not in skip and i - len(subs) not in skip]
+    ys = [p.y for s in subs for seg in s for p in (seg[0], seg[3])]
+    fine = [flatten(s, 0.004 * (max(ys) - min(ys)) / height) for s in subs]       # chord error about 0.004 mm
+    shapes = []                                                   # closed point loops, SVG units
+    for pts, closed in fine:
+        if stroke is None:
+            if len(pts) > 2: shapes.append(pts)
+        elif closed:
+            shapes.append(side(pts, stroke / 2, True)); shapes.append(side(pts, -stroke / 2, True))
+        else:                                                     # straight line with round caps
+            p, q = pts[0], pts[-1]; d = (q - p).normalized(); nrm = Vector((-d.y, d.x)); r = stroke / 2; cap = []
+            for j in range(13): cap.append(q + (nrm * math.cos(math.pi * j / 12) + d * math.sin(math.pi * j / 12)) * r)
+            for j in range(13): cap.append(p + (-nrm * math.cos(math.pi * j / 12) - d * math.sin(math.pi * j / 12)) * r)
+            shapes.append(cap)
+    xs = [p.x for sh in shapes for p in sh]; ys = [p.y for sh in shapes for p in sh]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    k = (height - MARK_LINE) / (y1 - y0)                          # the line's own width counts in the height
+    for sh in shapes:
+        fl.stroke([((p.x - (x0 + x1) / 2) * k + cx, -(p.y - (y0 + y1) / 2) * k) for p in sh], MARK_LINE, closed=True)
+    w = (x1 - x0) * k + MARK_LINE
+    print("REPORT mark %-26s %.2f x %.2f mm at x %.2f, %d outlines" % (svg, w, height, cx, len(shapes)))
+    return w
+
+fl = Flat()
+mark(fl, "fcc_symbol.svg", -11.45, 3.5)
+mark(fl, "weee_symbol.svg", -5.85, 4.2, skip=(-1,))            # last subpath = the bar; no bar under the bin on the device
+# C-tick, drawn by hand (outline of a disc with a tick-shaped notch that runs out through the rim at the top right).
+CT, CTR, CTW = -1.35, 1.8, 0.5                                   # centre x, disc radius, notch width
+ta, tb = Vector((-0.57 * CTR, 0.03 * CTR)), Vector((-0.10 * CTR, -0.50 * CTR))     # short arm tip, elbow
+td = Vector((0.563, 0.826)); tc = tb + td * (-tb.dot(td) + math.sqrt(tb.dot(td) ** 2 - tb.length_squared + CTR * CTR))  # rim
+d0 = (tb - ta).normalized(); n0, n1 = Vector((-d0.y, d0.x)), Vector((-td.y, td.x))
+mit = (n0 + n1).normalized(); mit *= (CTW / 2) / mit.dot(n1)
+notch = [tc + n1 * CTW / 2, tb + mit, ta + n0 * CTW / 2, ta - n0 * CTW / 2, tb - mit, tc - n1 * CTW / 2]
+fl.stroke([(CT + p.x, p.y) for p in notch], MARK_LINE)
+a0, a1 = (math.degrees(math.atan2(p.y, p.x)) for p in (notch[0], notch[-1]))
+fl.arc(CT, 0, CTR, a0, a1 + 360, MARK_LINE, 64)
+fl.text("N122", 2.36, 0.62, height=0.9); fl.text("Z844", 2.36, -0.62, height=0.9)
+mark(fl, "ce_logo.svg", 6.87, 3.7)
+mark(fl, "exclamation_encircled.svg", 12.1, 3.9, stroke=16.0)
 x0, x1 = min(p[0] for p in fl.v), max(p[0] for p in fl.v); y0, y1 = min(p[1] for p in fl.v), max(p[1] for p in fl.v)
 km = MARKS_W / (x1 - x0)
 print("REPORT marks row %.2f x %.2f mm" % (MARKS_W, (y1 - y0) * km))
