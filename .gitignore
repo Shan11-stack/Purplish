@@ -1,6 +1,8 @@
 /devices/
 /external-sources/*
 !/external-sources/dynarmic
+!/external-sources/StikJIT
+!/external-sources/speex
 build/
 build-*/
 __pycache__/

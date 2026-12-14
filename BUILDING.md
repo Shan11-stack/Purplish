@@ -24,15 +24,15 @@ folders at any time, and the next build makes them again.
 tools/fetch-external-sources.sh
 ```
 
-This sets up three trees in `external-sources/`. `dynarmic` is a git submodule; the others are cloned and git ignores them:
+This initialises three git submodules in `external-sources/` (you can also clone with `--recursive`, though that pulls dynarmic's unused nested submodules too):
 
 | Tree | Source | Used for |
 |---|---|---|
-| `dynarmic` | [olliemunday/dynarmic](https://github.com/olliemunday/dynarmic) branch `purplish` (a git submodule: [azahar-emu/dynarmic](https://github.com/azahar-emu/dynarmic) `a466015` plus Purplish's changes; its oaknut is [olliemunday/oaknut](https://github.com/olliemunday/oaknut)) | The CPU emulator (required) |
-| `StikJIT` | [StikDebug/StikJIT](https://github.com/StikDebug/StikJIT) `a9ccad9` | The app's built-in JIT helper (optional: without it the app needs StikDebug for JIT) |
+| `dynarmic` | [olliemunday/dynarmic](https://github.com/olliemunday/dynarmic) branch `purplish` ([azahar-emu/dynarmic](https://github.com/azahar-emu/dynarmic) `a466015` plus Purplish's changes; its oaknut is [olliemunday/oaknut](https://github.com/olliemunday/oaknut)) | The CPU emulator (required) |
+| `StikJIT` | [olliemunday/StikJIT](https://github.com/olliemunday/StikJIT) branch `purplish` ([StikDebug/StikJIT](https://github.com/StikDebug/StikJIT) `a9ccad9` plus a JIT page-bless fix) | The app's built-in JIT helper (optional: without it the app needs StikDebug for JIT) |
 | `speex` | [xiph/speex](https://github.com/xiph/speex) 1.2.1 | The Siri stand-in's audio decoder (optional) |
 
-If a tree already exists, the script leaves it alone. To start again, delete that tree and run the script again.
+The script is safe to re-run. `external-sources/` may also hold reference-only trees (xnu, libdispatch, libpthread); no build reads them.
 
 ## 2. Build the app
 

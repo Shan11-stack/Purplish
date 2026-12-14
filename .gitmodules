@@ -2,3 +2,10 @@
 	path = external-sources/dynarmic
 	url = https://github.com/olliemunday/dynarmic.git
 	branch = purplish
+[submodule "external-sources/StikJIT"]
+	path = external-sources/StikJIT
+	url = https://github.com/olliemunday/StikJIT.git
+	branch = purplish
+[submodule "external-sources/speex"]
+	path = external-sources/speex
+	url = https://github.com/xiph/speex.git
