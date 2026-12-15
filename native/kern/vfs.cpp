@@ -406,6 +406,12 @@ void Vfs::note_mode(const std::string& h, int fd, uint32_t mode) const {
     for (uint64_t i : suid) f << i << "\n";
 }
 
+void Vfs::reload_suid() const {
+    std::lock_guard<std::mutex> g(suid_mu);
+    suid_loaded = false;
+    suid.clear();
+}
+
 bool Vfs::is_setuid(const std::string& h) const {
     struct stat st;
     if (stat(h.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;

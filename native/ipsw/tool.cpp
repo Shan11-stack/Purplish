@@ -6,9 +6,11 @@
 
 int main(int argc, char** argv) {
     // ipsw2root --jailbreak <rootfs> <overlay> [bootstrap.tar.gz|url]: the app's Jailbreak option, on the Mac.
-    if (argc >= 4 && !strcmp(argv[1], "--jailbreak")) {
-        const auto& b = ipsw::cydia_bootstrap_ios6();
-        std::string dest = std::string(argv[3]) + "/../cydia-bootstrap.tar.gz", err;
+    // --jailbreak4: the same with JailbreakMe 3.0's iOS 4 bootstrap (Cydia 4.0.1r2).
+    if (argc >= 4 && (!strcmp(argv[1], "--jailbreak") || !strcmp(argv[1], "--jailbreak4"))) {
+        bool ios4 = !strcmp(argv[1], "--jailbreak4");
+        const auto& b = ios4 ? ipsw::cydia_bootstrap_ios4() : ipsw::cydia_bootstrap_ios6();
+        std::string dest = std::string(argv[3]) + (ios4 ? "/../cydia-bootstrap-ios4.txz" : "/../cydia-bootstrap.tar.gz"), err;
         if (!ipsw::fetch_bootstrap(b, argc > 4 ? argv[4] : "", dest, nullptr, &err)) { fprintf(stderr, "FAILED: %s\n", err.c_str()); return 1; }
         ipsw::JailbreakOptions jo;
         jo.tarball = dest; jo.rootfs = argv[2]; jo.overlay = argv[3];

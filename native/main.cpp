@@ -88,6 +88,19 @@ extern "C" int _NSGetExecutablePath(char* buf, uint32_t* bufsize);   // <mach-o/
 extern "C" __attribute__((weak)) bool ios_user_fatal_ui(void) { return false; }
 extern "C" __attribute__((weak)) void ios_user_fatal_hook(int code, const char* why) { (void)code; (void)why; }
 
+// A guest asked the host for something ("jbme": install the Cydia bootstrap, see kern/bsd_file.cpp). Host apps define it.
+// Weak default (CLI, tests): IOSUSER_JBME_CMD, a shell command run to completion (e.g. ipsw2root --jailbreak4 ...);
+// -1 = not supported, 0 = done.
+extern "C" __attribute__((weak)) int ios_user_guest_event(const char* name) {
+#if !TARGET_OS_IPHONE
+    if (!strcmp(name, "jbme"))
+        if (const char* c = getenv("IOSUSER_JBME_CMD"); c && *c) return system(c) == 0 ? 0 : -1;
+#else
+    (void)name;
+#endif
+    return -1;
+}
+
 extern "C" __attribute__((weak)) int ios_user_reboot_hook(int howto) {
     (void)howto;
     // IOSUSER_TEST_ERASE_BASE=<dir> (test): replace the overlay (the host cwd) with a copy of <dir>, as the app's Erase does.

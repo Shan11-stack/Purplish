@@ -648,13 +648,29 @@ static void seed_tls_shim(const std::string& ov) {
     set_exec_rule(kTlsShimRule, true);
 }
 
+// JailbreakMe 3.0 on iOS 4.x: Safari's payload-PDF hook (apprt/ios/guest/jbme.c); the host half is ios_user_guest_event.
+static const char* const kJbmeRule = "/Applications/MobileSafari.app/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/jbme.dylib";
+static void seed_jbme(const std::string& ov) {
+    std::string dylib = guest_resource(@"jbme");
+    if (dylib.empty()) { LOG("no jbme.dylib in this build: jailbreakme.com cannot install Cydia"); return; }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(ov + "/usr/lib/purplish", ec);
+    if (!fs::copy_file(dylib, ov + "/usr/lib/purplish/jbme.dylib", fs::copy_options::overwrite_existing, ec)) {
+        LOG("jbme: seed failed (%s)", ec.message().c_str());
+        return;
+    }
+    set_exec_rule(kJbmeRule, true);
+}
+
 static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     // App installs (appinstalld + the App Store path) are tested on iOS 3, 4, 5 and 6; other versions boot without them.
     // The per-app fixes (appcompat.dylib) are iOS 6 only.
     set_app_compat_env(false);   // seed_app_compat turns it back on (iOS 6)
     set_exec_rule(kTlsShimRule, false);
+    set_exec_rule(kJbmeRule, false);
     std::string om = os_major();
-    if (om == "4") seed_tls_shim(ov);
+    if (om == "4") { seed_tls_shim(ov); seed_jbme(ov); }
     if (om != "2"&& om != "3" && om != "4" && om != "5" && !is_ios6()) { LOG("iOS %s: app installs and app fixes are off (iOS 2-6 only for now)", om.c_str()); return false; }
     if (is_ios6()) seed_app_compat(ov);
     // iPhone OS 1/2 (armv6): the armv6 builds (armv6fix.py).
@@ -1174,6 +1190,30 @@ static void jailbreak_overlay_now(void) {
     g_jb_state = JB_DONE;
     LOG("Jailbroken in %.1f s: %llu files, %llu dirs, %llu symlinks (%llu skipped)", now_s() - t, (unsigned long long)r.files,
         (unsigned long long)r.dirs, (unsigned long long)r.symlinks, (unsigned long long)r.skipped);
+}
+
+// The guest asked for something (kern/bsd_file.cpp /dev/purplish/jbme): Safari on iOS 4.x met JailbreakMe 3.0's payload
+// PDF (jbme.c never lets WebKit parse it). What the 2011 exploit left behind is installed now, with iOS running: the
+// iOS 4 Cydia bootstrap in the overlay, then a marker for appinstalld, which runs Cydia's boot job (the Home icon).
+extern "C" int ios_user_guest_event(const char* name) {
+    if (strcmp(name, "jbme") != 0 || g_boot_ov.empty() || rootfs_pushed()) return -1;
+    std::lock_guard<std::mutex> elk(g_erase_mu);
+    std::string dst = std::string(NSHomeDirectory().UTF8String) + "/Library/Application Support/purplish/cydia-bootstrap-ios4.txz", err;
+    if (!ipsw::overlay_jailbroken(g_boot_ov)) {
+        if (!ipsw::fetch_bootstrap(ipsw::cydia_bootstrap_ios4(), env_or("PURPLISH_BOOTSTRAP_IOS4", ""), dst, nullptr, &err)) {
+            LOG("JailbreakMe: %s", err.c_str());
+            return -1;
+        }
+        ipsw::JailbreakOptions o;
+        o.tarball = dst; o.rootfs = g_boot_pkg + "/rootfs"; o.overlay = g_boot_ov;
+        auto r = ipsw::install_bootstrap(o);
+        if (!r.ok) { LOG("JailbreakMe: %s", r.error.c_str()); return -1; }
+        LOG("JailbreakMe: Cydia installed, %llu files", (unsigned long long)r.files);
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(g_boot_ov + kIpaMedia + "/inbox", ec);
+    close(open((g_boot_ov + kIpaMedia + "/inbox/jbme-post").c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0644));
+    return 0;
 }
 
 extern "C" void purplish_jailbreak(void) {

@@ -19,6 +19,7 @@ DIR* opendir(const char*); struct dirent* readdir(DIR*); int closedir(DIR*);
 unsigned long strlen(const char*); int strcmp(const char*, const char*); int memcmp(const void*, const void*, unsigned long);
 int snprintf(char*, unsigned long, const char*, ...); int usleep(unsigned); int getpid(void); int kill(int, int);
 long read(int, void*, unsigned long);
+void _exit(int); int fork(void); int execv(const char*, char* const*); int waitpid(int, int*, int);
 void* dlopen(const char*, int); void* dlsym(void*, const char*);
 long time(long*); int notify_post(const char*);
 void* objc_getClass(const char*); void* sel_registerName(const char*); void* objc_msgSend(void*, void*, ...);
@@ -600,6 +601,27 @@ int main(void) {
 
     for (;;) {
         char name[256] = "";
+        // JailbreakMe: the host unpacked the Cydia bootstrap into the overlay (see jbme.c, kern/bsd_file.cpp) and left
+        // this marker. What comex's installer did next: Cydia's boot job (firmware packages, uicache as mobile, which
+        // puts the Cydia icon on the Home screen). The same script syslogd-wrap runs at every later boot.
+        if (unlink(DIRP "/inbox/jbme-post") == 0) {
+            int pid = fork();
+            if (pid == 0) {
+                char* a[] = { "/bin/bash", "/usr/libexec/cydia/startup", 0 };
+                execv(a[0], a);
+                _exit(1);
+            }
+            if (pid > 0) { int st; waitpid(pid, &st, 0); }
+            // comex's installer: killall installd (launchd restarts it and it reads the cache uicache just wrote),
+            // then SpringBoard is told an app arrived.
+            int ip = proc_pid("installd");
+            if (ip > 0) kill(ip, 9);
+            usleep(1500000);
+            notify_post("com.apple.mobile.application_installed");
+            // SpringBoard reads its icon list at start: respring so the new Cydia icon shows (launchd restarts it).
+            int sp = proc_pid("SpringBoard");
+            if (sp > 0) kill(sp, 15);
+        }
         DIR* in = opendir(DIRP "/inbox");
         if (in) {
             for (struct dirent* e; (e = readdir(in));) {

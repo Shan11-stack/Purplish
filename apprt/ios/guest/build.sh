@@ -25,6 +25,9 @@ rm -r "$o6"
 # appcompat.dylib: per-app fixes, inserted into user apps (see appcompat.c)
 xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -mno-thumb -O1 -w -dynamiclib \
   -install_name /usr/lib/purplish/appcompat.dylib "$here/appcompat.c" -L"$here" -lSystem -lobjc -o "$out/appcompat.dylib"
+# jbme.dylib: JailbreakMe 3.0 in Safari on iOS 4.x (see jbme.c): swaps the payload PDF for a host-side Cydia install
+xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -mno-thumb -O1 -w -dynamiclib \
+  -install_name /usr/lib/purplish/jbme.dylib "$here/jbme.c" -L"$here" -lSystem -lobjc -Wl,-undefined,dynamic_lookup -o "$out/jbme.dylib"
 # tlsshim.dylib: TLS 1.3/1.2 for iOS 4.x guests (see tls/tlsshim.c): mbedTLS (external-sources/mbedtls) + the root list.
 # Compiled against the SDK's C headers (types only), linked against the stub libSystem like the others. Skipped, with
 # a warning, without the mbedtls checkout (tools/fetch-external-sources.sh): the other helpers do not need it.
@@ -55,3 +58,4 @@ ldid -S"$here/appinstalld.entitlements" "$out/appinstalld"
 ldid -S"$here/appinstalld.entitlements" "$out/appinstalld.armv6"
 ldid -S "$out/appcompat.dylib"
 [ ! -f "$out/tlsshim.dylib" ] || ldid -S "$out/tlsshim.dylib"
+ldid -S "$out/jbme.dylib"

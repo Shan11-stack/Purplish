@@ -66,7 +66,7 @@ else()
     message(WARNING "no external-sources/mbedtls: the app is built without tlsshim.dylib (iOS 4 HTTPS stays TLS 1.0)")
 endif()
 if(LDID)
-    add_custom_command(OUTPUT "${GUEST_OUT}/appinstalld.guest" "${GUEST_OUT}/syslogd-wrap.guest" "${GUEST_OUT}/appcompat.guest"
+    add_custom_command(OUTPUT "${GUEST_OUT}/appinstalld.guest" "${GUEST_OUT}/syslogd-wrap.guest" "${GUEST_OUT}/appcompat.guest" "${GUEST_OUT}/jbme.guest"
                               "${GUEST_OUT}/appinstalld-armv6.guest" "${GUEST_OUT}/syslogd-wrap-armv6.guest" ${TLS_OUT}
         COMMAND "${GUEST_DIR}/build.sh" "${GUEST_OUT}"
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/appinstalld.armv6" "${GUEST_OUT}/appinstalld-armv6.guest"
@@ -74,14 +74,15 @@ if(LDID)
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/appinstalld" "${GUEST_OUT}/appinstalld.guest"
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/syslogd-wrap" "${GUEST_OUT}/syslogd-wrap.guest"
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/appcompat.dylib" "${GUEST_OUT}/appcompat.guest"
+        COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/jbme.dylib" "${GUEST_OUT}/jbme.guest"
         ${TLS_WRAP}
         DEPENDS "${GUEST_DIR}/build.sh" "${GUEST_DIR}/wrap.sh" "${GUEST_DIR}/appinstalld.c" "${GUEST_DIR}/syslogd-wrap.c" "${GUEST_DIR}/start.s"
                 "${GUEST_DIR}/start6.s" "${GUEST_DIR}/armv6fix.py"
-                "${GUEST_DIR}/appcompat.c" "${GUEST_DIR}/libSystem.tbd" "${GUEST_DIR}/libobjc.tbd"
+                "${GUEST_DIR}/appcompat.c" "${GUEST_DIR}/jbme.c" "${GUEST_DIR}/libSystem.tbd" "${GUEST_DIR}/libobjc.tbd"
                 "${GUEST_DIR}/appinstalld.entitlements" "${GUEST_DIR}/libgcc_s.1.tbd"
                 "${GUEST_DIR}/tls/tlsshim.c" "${GUEST_DIR}/tls/mbedtls_config.h"
         COMMENT "guest IPA installer (armv7 + armv6) + app compat and TLS shim dylibs (armv7)")
-    list(APPEND PKG_RESOURCES "${GUEST_OUT}/appinstalld.guest" "${GUEST_OUT}/syslogd-wrap.guest" "${GUEST_OUT}/appcompat.guest"
+    list(APPEND PKG_RESOURCES "${GUEST_OUT}/appinstalld.guest" "${GUEST_OUT}/syslogd-wrap.guest" "${GUEST_OUT}/appcompat.guest" "${GUEST_OUT}/jbme.guest"
                               "${GUEST_OUT}/appinstalld-armv6.guest" "${GUEST_OUT}/syslogd-wrap-armv6.guest" ${TLS_OUT})
 else()
     message(WARNING "ldid not found (brew install ldid): the app is built without IPA installs")

@@ -327,6 +327,25 @@ static bool pf_ioctl(Kernel& k, HostFile& f, uint32_t cmd, uint32_t arg, Ret& r)
     return true;
 }
 
+// /dev/purplish/jbme: the JailbreakMe hook in Safari (apprt/ios/guest/jbme.c) saw the site's payload PDF and, instead
+// of letting WebKit parse it, opens this. The host stands in for the exploit's result: it installs the Cydia
+// bootstrap (ios_user_guest_event, a host app or IOSUSER_JBME_CMD). Synchronous: Safari stays frozen for the install,
+// as it did on a phone, and that stall is what makes the page show "You should have seen Cydia install".
+extern "C" int ios_user_guest_event(const char* name);
+static bool jbme_open(Kernel& k, const std::string& g, int flags, Ret& r) {
+    if (k.vfs.normalize(g, k.task().cwd) != "/dev/purplish/jbme") return false;
+    int rc = ios_user_guest_event("jbme");
+    if (rc < 0) { r = Ret::fail(ENOENT); return true; }
+    k.vfs.reload_suid();
+    int fd = open("/dev/null", O_RDWR);
+    if (fd < 0) { r = Ret::fail(errno); return true; }
+    auto f = std::make_shared<HostFile>(fd);
+    f->gpath = "/dev/purplish/jbme";
+    int gfd = k.task().fds.install(f, 0, (flags & O_CLOEXEC) != 0);
+    r = gfd < 0 ? Ret::fail(EMFILE) : Ret::ok(gfd);
+    return true;
+}
+
 static bool in_overlay(Kernel& k, const std::string& h);
 Ret sys_open(Kernel& k, const uint32_t* a) {
     std::string g = k.gpath(a[0]);
@@ -334,6 +353,7 @@ Ret sys_open(Kernel& k, const uint32_t* a) {
     if (Ret r; net::open_hook(k, g, flags, r)) return r;   // /dev/bpf* (net/)
     if (Ret r; fsevents_open(k, g, flags, r)) return r;
     if (Ret r; pf_open(k, g, flags, r)) return r;
+    if (Ret r; jbme_open(k, g, flags, r)) return r;
     if (Ret r; pty::open_hook(k, g, flags, r)) return r;   // /dev/ptmx, /dev/ttysNNN, /dev/tty (kern/pty.cpp)
     if (Ret r; gps::open_hook(k, g, flags, r)) return r;   // host location as NMEA for locationd (hid/gps.h)
     bool wr = (flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) != 0;

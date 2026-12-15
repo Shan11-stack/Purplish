@@ -125,6 +125,7 @@ bool package_ready(const std::string& pkgdir);
 
 // ---- jailbreak (jailbreak.cpp): a Cydia bootstrap unpacked into the overlay ----
 struct Bootstrap { const char *url, *sha256; uint64_t size; };
+const Bootstrap& cydia_bootstrap_ios4();   // comex/star Cydia-4.0.1r2-Raw.txz (JailbreakMe 3.0's install), pinned commit
 const Bootstrap& cydia_bootstrap_ios6();   // Legacy-iOS-Kit freeze.tar.gz (Cydia 1.1.30), pinned commit
 // Download (src: URL or local file; empty = b.url) to dest, checked against b.sha256. A valid dest is kept as is.
 bool fetch_bootstrap(const Bootstrap& b, const std::string& src, const std::string& dest,
