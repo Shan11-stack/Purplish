@@ -464,7 +464,11 @@ std::string device_props(const char* uid = "Codec", uint32_t first_id = kCodecDe
     // without that control the HAL answers 'who?' and the whole route change throws (nothing plays).
     if (profile::os().version[0] == '3' && profile::os().version[1] == '.') controls += ctl(fourcc("levl"), fourcc("vlme"), fourcc("inpt"), 0, 75, range);
     // Play-through toggles VirtualAudio's codec code sets while routing (baseband <-> codec paths).
-    for (const char* c : {"bb2w", "w2bb"}) controls += ctl(fourcc("togl"), fourcc(c), fourcc("ptru"), 0, 0, "");
+    // Not on the iPod touch 2G under iPhone OS 3: it has no baseband, so VirtualAudio builds no synchronizer for them,
+    // and finding the controls it still sets them ("mBBToCodecPlayThroughPropertySynchronizer is NULL"): no route,
+    // every StartIO fails, no sound.
+    if (!(!strcmp(profile::dev().id, "n72ap") && profile::os().version[0] == '3'))
+        for (const char* c : {"bb2w", "w2bb"}) controls += ctl(fourcc("togl"), fourcc(c), fourcc("ptru"), 0, 0, "");
     // iPhone OS 1.x MeCCA (MeCCAAudioDevice_CoreAudio::getPlaythruPropertyIDForAudioRoute) enables each route
     // with a 'ptru' toggle on the Wolfson / baseband devices, and reads 'jack' in both scopes, element 0.
     if (profile::os().version[0] == '1' && profile::os().version[1] == '.') {
