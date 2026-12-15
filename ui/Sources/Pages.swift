@@ -237,24 +237,8 @@ struct DeviceOptionsSection: View {
     var body: some View {
         Section {
 #if os(macOS)
-            if let open = FilesWindow.open, m.backend.guestFiles(m.profile) != nil {
-                LabeledContent {
-                    Button("Open…") { open(m.profile, "\(m.deviceName) \(m.firmware(of: m.device).title)") }.disabled(wipeBusy)
-                } label: {
-                    Text("Files")
-                    Text("Add, move and delete files in iOS \(m.osVersion), in a window of their own.")
-                }
-            }
             macRows
 #else
-            if m.backend.guestFiles(m.profile) != nil {
-                NavigationLink {
-                    FilesEntry(profile: m.profile, name: m.deviceName)
-                } label: {
-                    Label("Files", systemImage: "folder")
-                }
-                .disabled(wipeBusy)
-            }
             Button(role: .destructive) { if !erased { confirmErase = true } } label: {
                 HStack {
                     Label("Reset Device", systemImage: "arrow.counterclockwise").opacity(erased ? 0.4 : 1)
@@ -301,6 +285,14 @@ struct DeviceOptionsSection: View {
                             .buttonStyle(.borderless)
                     }
                 }
+            }
+            if m.backend.guestFiles(m.profile) != nil {
+                NavigationLink {
+                    FilesEntry(profile: m.profile, name: m.deviceName)
+                } label: {
+                    Label("Files", systemImage: "folder")
+                }
+                .disabled(wipeBusy)
             }
             if m.precompileAvailable {
                 Toggle(isOn: $m.precompile) {
@@ -408,6 +400,14 @@ extension DeviceOptionsSection {
             Toggle(isOn: $m.fingerKnown) {
                 Text("Enrolled Finger")
                 Text("Clicking Home is a known finger on Touch ID. Off: an unknown finger. Option-click presses Home with no finger.")
+            }
+        }
+        if let open = FilesWindow.open, m.backend.guestFiles(m.profile) != nil {
+            LabeledContent {
+                Button("Open…") { open(m.profile, "\(m.deviceName) \(m.firmware(of: m.device).title)") }.disabled(wipeBusy)
+            } label: {
+                Text("Files")
+                Text("Add, move and delete files in iOS \(m.osVersion), in a window of their own.")
             }
         }
         if m.precompileAvailable {
