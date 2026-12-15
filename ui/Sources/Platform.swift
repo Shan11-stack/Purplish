@@ -234,3 +234,14 @@ extension EnvironmentValues {
         set { self[ClearStageKey.self] = newValue }
     }
 }
+
+/// Mac device window: the height the stage has at the window's scale now (0: its own). While the user drags the
+/// window's edge the stage keeps its size and only the phone scales (see StageSize): the picker panel goes here,
+/// and a new value re-places the phone.
+private struct StageHeightKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    var stageHeight: CGFloat {
+        get { self[StageHeightKey.self] }
+        set { self[StageHeightKey.self] = newValue }
+    }
+}

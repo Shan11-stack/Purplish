@@ -227,12 +227,26 @@ final class StageWindow: NSWindow {
 
     /// The 3D view's size: always the picker window's, whatever the window's size now. Powering on or off then only
     /// changes how much of it the window shows; resizing the 3D view (its Metal drawable) flickered.
+    /// While the user drags the window's edge it keeps its size and only the phone in it scales: SceneKit keeps its
+    /// Metal drawable at the old size until the drag ends, so a 3D view resized during the drag showed its frames
+    /// stretched (the phone out of shape).
     let stage = StageSize()
+    private var dragging = false
     private func publishStage() {
         let p = pickerSize(k)
-        // Wide enough for any running phone turned to landscape too (r caps every phone near the reference's height).
-        let s = NSSize(width: max(p.width, (Self.ref.bodyH + 3) * k + Self.sideM), height: p.height)
+        if stage.height != p.height { stage.height = p.height }
+        guard !dragging else { return }
+        let s = stageSize()
         if stage.size != s { stage.size = s }
+    }
+    private func stageSize() -> NSSize {
+        let p = pickerSize(k)
+        // The screen's size: a new scale (a drag on the window's edge, the physical size) then never resizes the
+        // stage, only places the phone in it. SceneKit shows a resized view's old frames stretched for a moment.
+        // Wider than the screen only if the picker or a running phone turned to landscape needs more (r caps every
+        // phone near the reference's height).
+        let screen = (window?.screen ?? NSScreen.main)?.visibleFrame.size ?? .zero
+        return NSSize(width: max(p.width, (Self.ref.bodyH + 3) * k + Self.sideM, screen.width), height: max(p.height, screen.height))
     }
     /// The running phone is turned to landscape (EmuModel.rotation).
     private var turned = false
@@ -564,10 +578,12 @@ final class StageWindow: NSWindow {
         edge = nearX && nearY ? .corner : nearX ? .side : nearY ? .topBottom : .corner
         startSize = f.size
         w.lockMidX = edge == .topBottom ? f.midX : nil
+        dragging = true
     }
 
     func windowDidEndLiveResize(_ n: Notification) {
         edge = .corner
+        dragging = false; publishStage()
         (n.object as? StageWindow)?.lockMidX = nil
         if let w = n.object as? NSWindow { remember(w) }
     }
@@ -586,6 +602,8 @@ final class StageWindow: NSWindow {
         return size(k)
     }
 
+    func windowDidChangeScreen(_ n: Notification) { publishStage() }
+
     func windowDidMove(_ n: Notification) { if let w = n.object as? NSWindow { remember(w) } }
 }
 
@@ -597,6 +615,8 @@ final class StageHostingView<Content: View>: NSHostingView<Content> {
 
 final class StageSize: ObservableObject {
     @Published var size = CGSize(width: 400, height: 800)
+    /// The height `size` has at the window's scale now: the same but while the user drags the window's edge.
+    @Published var height: CGFloat = 0
 }
 
 /// The window's content: the glass bar, then the shared stage with no backdrop.
@@ -623,6 +643,7 @@ struct StageWindowView: View {
                 .overlay(alignment: .top) {
                     RootView()
                         .environment(\.clearStage, true)
+                        .environment(\.stageHeight, stage.height)
                         .frame(width: stage.size.width, height: stage.size.height)
                 }
             if m.showPhone && m.phase == .failed { failed.frame(maxHeight: .infinity) }

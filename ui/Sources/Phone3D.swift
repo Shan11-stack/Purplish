@@ -36,6 +36,7 @@ enum StageMode: Equatable { case picker, restore, real, free }
 struct Stage3DView: View {
     @EnvironmentObject var m: EmuModel
     @Environment(\.clearStage) private var clearStage
+    @Environment(\.stageHeight) private var stageHeight
     /// false while Adaptive shows the 2D phone: the stage stays alive (model loaded, shaders compiled) but hidden and
     /// paused, so leaving Adaptive fades in a ready phone instead of a blank view that is still loading.
     var active = true
@@ -72,7 +73,10 @@ struct Stage3DView: View {
             let ins = g.safeAreaInsets
             let W = g.size.width + ins.leading + ins.trailing
             let H = g.size.height + ins.top + ins.bottom
-            let target = Stage3DView.target(mode, safeWidth: g.size.width, W: W, H: H, ins: ins, fit: m.displayMode == .fit,
+            // Mac: the stage runs to the screen's foot (room for a drag that grows the window); the phone and the
+            // panels are laid out in the window's picker height (stageHeight), which also follows a drag.
+            let L = stageHeight > 0 ? stageHeight : H
+            let target = Stage3DView.target(mode, safeWidth: g.size.width, W: W, H: L, ins: ins, fit: m.displayMode == .fit,
                                             landscape: roll != 0)
             ZStack(alignment: .topLeading) {
                 Phone3DScene(phase: m.phase, backend: m.backend, mode: mode, target: target,
@@ -81,7 +85,7 @@ struct Stage3DView: View {
                              heading: { m.headDevice(by: $0) },
                              restore: restoring ? m.rootfsProgress : nil,
                              swipe: mode == .picker && m.canSwitchDevice ? { m.switchDevice(by: $0) } : nil,
-                             neighbors: neighbors(safeWidth: g.size.width, W: W, H: H, ins: ins),
+                             neighbors: neighbors(safeWidth: g.size.width, W: W, H: L, ins: ins),
                              preload: mode == .picker ? preloadModels : [],
                              active: active, silent: m.silent, clear: clearStage, roll: roll, ar: arOn)
                     .id(arOn)   // AR is another view (ARSCNView): a fresh stage, made and torn down with it
@@ -96,7 +100,8 @@ struct Stage3DView: View {
                             .padding(.bottom, PhoneView.tight ? Stage3DView.macPanelGap : Stage3DView.bottomGap(ins))
                             .offset(y: panelIn ? 0 : Stage3DView.panelHeight + Stage3DView.bottomGap(ins) + 60)
                     }
-                    .frame(width: W, height: H)
+                    .frame(width: W, height: L, alignment: .top)
+                    .frame(width: W, height: H, alignment: .top)
                     // Mac: centred under the phone (the stage also runs under the device list).
                     .offset(x: PlatformInfo.isMac ? target.midX - W / 2 : 0)
                     .transition(.opacity)
@@ -119,7 +124,8 @@ struct Stage3DView: View {
                         Text(PlatformInfo.isMac ? "Drag to turn · Scroll to zoom · Double-click to reset"
                                                 : "Drag to turn · Pinch to zoom · Double-tap to reset")
                             .font(.caption).foregroundStyle(.white.opacity(0.4))
-                            .frame(width: W, height: H - max(ins.bottom, 10), alignment: .bottom)
+                            .frame(width: W, height: L - max(ins.bottom, 10), alignment: .bottom)
+                            .frame(width: W, height: H, alignment: .top)
                             .offset(x: PlatformInfo.isMac ? target.midX - W / 2 : 0)
                             .allowsHitTesting(false)
                     }
