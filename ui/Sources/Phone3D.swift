@@ -641,9 +641,10 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
     private func muteSwitch(_ name: String, _ phone: SCNNode) -> (node: SCNNode, rest: SCNVector3, silent: SCNVector3)? {
         if let k = mutes[name] { return k }
         guard let n = geometryNode(phone, "mute_switch"), let parent = n.parent else { return nil }
-        // iPad mini: the side switch slides down the edge (model -Z), 2.2 mm (3.3 mm knob in a 5.5 mm slot).
-        let ipad = name.hasPrefix("ipadmini")
-        let mm: CGFloat = ipad ? 2.2 : name.hasPrefix("iphone5s") ? 0.82 : 0.97
+        // iPad mini, iPad 1: the side switch slides down the edge (model -Z): mini 2.2 mm (3.3 mm knob in a 5.5 mm slot),
+        // iPad 1 2.9 mm (3.0 mm knob inside a 6.0 mm slot), uncovering the orange dot at the slot's top end.
+        let ipad = name.hasPrefix("ipad")
+        let mm: CGFloat = name == "ipad1" ? 2.9 : ipad ? 2.2 : name.hasPrefix("iphone5s") ? 0.82 : 0.97
         let v = PlatformFloat(mm / 23.71)
         let off = parent.convertVector(ipad ? SCNVector3(0, 0, -v) : SCNVector3(0, v, 0), from: phone)
         let r = n.position

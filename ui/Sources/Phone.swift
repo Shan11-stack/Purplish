@@ -121,6 +121,13 @@ struct PhoneSpec: Hashable {
                                     screenW: 121.3, screenH: 161.2, screenTop: 19.5, homeD: 10.0, homeY: 190.5,
                                     earY: 10.7, earW: 0, earH: 0, camDX: 0, camDY: 0, camD: 2.4, band: 0.85,
                                     screenPx: CGSize(width: 768, height: 1024), bodyUnits: 8.4395, bodyMidY: 0)
+    /// iPad (1st gen): measured on 3d/ipad1/ipad1.usdz (1 unit = 23.71 mm; scripts/ipad1_export.py): body 189.7 x 242.8,
+    /// display 147.8 x 197.0 centred (22.9 from the top), Home 10.8 at 230.3, no earpiece, no camera. band: rounded
+    /// aluminium edge seen from the front.
+    static let ipad1 = PhoneSpec(bodyW: 189.7, bodyH: 242.9, corner: 12.2,
+                                 screenW: 147.8, screenH: 197.05, screenTop: 22.9, homeD: 11.2, homeY: 231.3,
+                                 earY: 0, earW: 0, earH: 0, camDX: 0, camDY: 0, camD: 0, band: 1.0,
+                                 screenPx: CGSize(width: 768, height: 1024), bodyUnits: 10.2446, bodyMidY: 0)
     static var current = PhoneSpec.iphone4
     /// iOS 7+ firmware picked: the flat Apple logo (ui/boot7.png) and the thin iOS 7 restore bar. Set with the profile.
     static var flatBoot = false

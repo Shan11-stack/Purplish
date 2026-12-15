@@ -100,6 +100,15 @@ static const Device kDevices[] = {
      "armv7", 9, 0x96077ef1, 1000000000, "AppleCS42L81Audio", "AppleVXD390",
      "AppleCS35L19Audio:Speaker:inpt*=spV0/spI0/spP0/spB0/spV1/spI1/spP1/spB1 AppleCS42L81Audio:Voice:glob=ap2v", 2, "Codec",
      false, "inpt=imic", false, true, false, 1, 163},
+    // iPad (1st gen, Wi-Fi, iPad1,1), 16 GB (iOS 3.2 bring-up). 768x1024 at scale 1, 132 ppi, 256 MB, A4 (S5L8930X,
+    // Cortex-A8, armv7, 1 GHz, 512 KB L2), 6613 mAh (24.8 Wh). From the 7B367 k48ap DeviceTree (compatible K48AP, pmu,d1815,
+    // audio-control,cs42l61, vxd,s5l8930x, clcd,s5l8930x) and kernelcache (RELEASE_ARM_S5L8930X, AppleD1815PMUPowerSource,
+    // AppleCS42L61Audio, AppleVXD375, AppleCLCD): the iPhone 4's parts. dev_model is not K48DEV: 7B367 lockdownd's
+    // dealwith_activation takes the dev-board short-cut for an hw.model ending in "DEV" unless it is a K48 one.
+    {"k48ap", "K48AP", "iPad1,1", "K48AP", "N90DEV", "MB292", "B", "s5l8930x", "RELEASE_ARM_S5L8930X",
+     768, 1024, 256, 524288, "AppleD1815PMUPowerSource", 6613, nullptr,
+     "armv7", 9, 0x0f8fbc06, 1000000000, "AppleCS42L61Audio", "AppleVXD375", nullptr, 1, "Codec",
+     false, "inpt=imic", false, false, false, 1, 132},
 };
 
 // iOS 6.1.3 status bar % per CurrentCapacity (UIKit _UIDeviceBatteryDisplayLevel). Unplugged it is
@@ -205,6 +214,13 @@ static const Os kOses[] = {
     // (kern/iokit/registry.cpp, kern/bsd_file.cpp access). Kernel strings are a guess until read from the kernelcache.
     {"ios3.0", "7A341", "3.0", "10.0.0d3", 199506, "xnu-1357.2.89~4", &kern::ios30_table,
      2, 1, 1, true, false, 0, true, true, 0x40000000, false, false, true},
+    // iOS 3.2 (build 7B367, "Wildcat"), iPad only, bring-up on the iPad 1 (k48ap). Its kernel is already xnu-1504
+    // (Darwin 10.3.1, as iOS 4.0): the 7B367 kernelcache syscallnames[] match the iOS 4 numbering (__semwait_signal 334 /
+    // 423, fsgetpath 427, bsdthread_*, workq), so ios4_table. Userland is iOS 3 (no AppleKeyStore): the 3.x flags, but
+    // touch_points off: 3.2 SpringBoard takes normalized digitizer x/y as iOS 4 does (in points slide to unlock never moves).
+    // Boots to Home with --gl on; unlock, Settings, Wi-Fi, Notes, Safari open (2026-12-15).
+    {"ios3.2", "7B367", "3.2", "10.3.1", 199506, "xnu-1504.2.27~18", &kern::ios4_table,
+     2, 1, 1, true, false, 0, false, true, 0x40000000, false, false, true},
     // iPhone OS 1.0 (build 1A543a, Darwin 9.0.0d1), bring-up on branch ios-versions (iPhone 2G). Boots to Home
     // (no GL needed), stock apps run. Starts from the iOS 3 flags and the iOS 4 syscall numbering (kern/syscalls_ios4.cpp ios1_table). No dyld shared cache (it came with
     // 3.1); armv6 binaries. The xnu string is a guess until a kernel from the IPSW is read.
@@ -312,6 +328,7 @@ bool select(const std::string& spec, const std::string& root, const std::string&
                 : (!strcmp(o->build, "5A347") || !strcmp(o->build, "5H11")) && d3g ? d3g
                 : !strcmp(build.c_str(), "5H11a") ? find_dev("n72ap")   // iPod touch 2G (iPod2,1) 2.2.1
                 : !strcmp(o->build, "10B350") ? find_dev("n41ap")   // iOS 6.1.4 shipped for the iPhone 5 only
+                : !strcmp(o->build, "7B367") ? find_dev("k48ap")    // iOS 3.2: iPad only
                 : !strcmp(o->build, "10B500") && d3gs ? d3gs        // iOS 6.1.6: iPhone 3GS only
                 : &kDevices[0];
             if (!compat.empty()) fprintf(stderr, "ios-user: DeviceTree \"%s\" has no device profile; using %s\n", compat.c_str(), d->id);

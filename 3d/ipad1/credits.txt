@@ -1,0 +1,10 @@
+iPad 1 (iPad1,1, Wi-Fi A1219) model: ipad1.usdz
+
+- Apple logo and "iPad" wordmark outlines: traced from photos by Raimond Spekking, "IPad, model A1337, without
+  display-3854 / 3855", Wikimedia Commons, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Adapted
+  (traced, smoothed, scaled). The logo_apple and wordmark_ipad meshes are that adaptation and stay under CC BY-SA 4.0.
+- Back print glyphs: Source Sans 3 (Adobe, SIL Open Font License 1.1). Only glyph outlines are in the mesh.
+- Regulatory marks: FCC from Wikimedia Commons File:US-FCC-AltLogo.svg (public domain); CE from
+  File:Conformité Européenne (logo).svg (public domain); WEEE bin, C-tick and alert sign drawn for this model.
+- Serial number on the back print is fictitious.
+- Apple, the Apple logo and iPad are trademarks of Apple Inc. This model is not affiliated with or endorsed by Apple.

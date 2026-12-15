@@ -229,6 +229,15 @@ static const Firmware kFirmware[] = {
      "iPhone1,1_3.0_7A341_Restore.ipsw", 240394111ull,
      "25cce378de209d8fb6ec45ecbe7525695272b81fe38bbad76e979ac3921c3614ed162c87",
      "e564420353b18c7e4c380d6528a2ee6b", "6c190b94d74681d8bff4c069054b7057"},
+    // iOS 3.2 (build 7B367, "Wildcat") on the iPad 1 (iPad1,1, k48ap), bring-up. Keys from api.ipsw.me/v4/keys/ipsw/iPad1,1/7B367
+    // (RootFS 018-7223-007.dmg; DeviceTree.k48ap.img3); URL, size, SHA-1 (172e8297af74b91971a802e6ad137c891f553099, checked
+    // on the download) from api.ipsw.me/v4/ipsw/iPad1,1/7B367.
+    {"ios3.2", "iPad1,1", "3.2", "7B367", "k48ap",
+     "https://secure-appldnld.apple.com/iPad/061-7987.20100403.mjiTr/iPad1,1_3.2_7B367_Restore.ipsw",
+     "iPad1,1_3.2_7B367_Restore.ipsw", 478959325ull,
+     "2be8f3a0a02f2d259c9b297cb2d156a85adf79fed4ffe88c546a42c2a47aa55f70cadebd",
+     "2b5a61188dd993997da958d56b08ae55aea4362a5d29fceb627de91150199d75",
+     "0e3fdb2cd018eaab38b427b34cbf556d"},
     // iPhone OS 1.0 on the iPhone 2G, bring-up (branch ios-versions). Rootfs key (694-5262-39.dmg, encrcdsa v1) from
     // api.ipsw.me/v4/keys/ipsw/iPhone1,1/1A543a; the DeviceTree is an 8900-wrapped img2 (fixed 0x837 key, no per-build key).
     // URL, size, SHA-1 (fb8bb3ee2e9a997affbb97868599f2995c78209c) from api.ipsw.me/v4/ipsw/iPhone1,1/1A543a.
