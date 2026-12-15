@@ -9,6 +9,9 @@
 //
 // SecureTransport semantics kept: errSSLWouldBlock with partial counts from SSLRead/SSLWrite, errSSLClosedGraceful on
 // close_notify, errSSLServerAuthCompleted once when kSSLSessionOptionBreakOnServerAuth is set.
+//
+// Porting to another iOS version: README.md next to this file (a local doc, not in git; *.md is ignored) and dsc.py
+// (checks CFNetwork's SSL imports, stub-only calls and the dylib's imports against a firmware's shared cache).
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
