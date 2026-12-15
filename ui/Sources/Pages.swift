@@ -210,15 +210,14 @@ extension EmuModel {
     var deviceSymbol: String { device.kind == "iPad" ? "ipad" : device.kind == "iPod" ? "ipodtouch" : "iphone" }
 }
 
-/// Settings > <device> <iOS version> Settings: the picked device's own options (reset, erase, jailbreak, SSH).
+/// Settings > <device> <iOS version> Settings (iPhone 5 6.1.4 Settings): the picked device's own options (reset, erase, jailbreak, SSH).
 struct DevicePage: View {
     @EnvironmentObject var m: EmuModel
-    static func title(_ m: EmuModel) -> String { "\(m.deviceName) iOS \(m.osVersion) Settings" }
+    static func title(_ m: EmuModel) -> String { "\(m.deviceName) \(m.osVersion) Settings" }
 
     var body: some View {
         Form {
             DeviceOptionsSection()
-            SSHPortSection()
         }
         .formStyle(.grouped)
         .navigationTitle(Self.title(m))
@@ -229,7 +228,7 @@ struct DevicePage: View {
 }
 
 /// The host port the guest's port 22 (OpenSSH, from Cydia) is forwarded to. Applies the next time iOS starts.
-struct SSHPortSection: View {
+struct SSHPortRow: View {
     @EnvironmentObject var m: EmuModel
     @State private var text = ""
     @State private var info = false
@@ -256,7 +255,7 @@ struct SSHPortSection: View {
     }
 
     var body: some View {
-        Section {
+        Group {
 #if os(macOS)
             LabeledContent {
                 field
@@ -282,7 +281,7 @@ struct SSHPortSection: View {
     }
 }
 
-/// Erase and Jailbreak, one section. Jailbreak: Cydia (iOS 6 bootstrap) unpacked into iOS's data; no kernel to patch.
+/// The device page: Reset, Erase, Touch ID, Files, Precompiled; then Jailbreak, Safe Mode, SSH Port. Jailbreak: Cydia (iOS 6 bootstrap) unpacked into iOS's data; no kernel to patch.
 struct DeviceOptionsSection: View {
     @EnvironmentObject var m: EmuModel
     @State private var confirmErase = false
@@ -314,9 +313,10 @@ struct DeviceOptionsSection: View {
     }
 
     var body: some View {
-        Section {
+        Group {
+            Section {
 #if os(macOS)
-            macRows
+                macRows
 #else
             Button(role: .destructive) { if !erased { confirmErase = true } } label: {
                 HStack {
@@ -333,26 +333,6 @@ struct DeviceOptionsSection: View {
                     Spacer()
                     Button { infoErase = true } label: { Image(systemName: "info.circle") }
                         .buttonStyle(.borderless)
-                }
-            }
-            Button { confirmJB = true } label: {
-                HStack {
-                    Label(m.jailbreak == .failed ? "Try Jailbreak Again" : "Jailbreak \(m.device.kind)", systemImage: "lock.open")
-                    Spacer()
-                    if jbBusy { ProgressView().controlSize(.small) }
-                    if m.jailbreak == .done { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                }
-            }
-            .disabled(!(m.jailbreak == .none || m.jailbreak == .failed))
-            if m.jailbreak == .done {
-                Button { if !m.safeModeQueued { confirmSafe = true } } label: {
-                    HStack {
-                        Label("Restart in Safe Mode", systemImage: "shield.lefthalf.filled").opacity(m.safeModeQueued ? 0.4 : 1)
-                        Spacer()
-                        if m.safeModeQueued { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                        Button { infoSafe = true } label: { Image(systemName: "info.circle") }
-                            .buttonStyle(.borderless)
-                    }
                 }
             }
             if m.touchID {
@@ -384,10 +364,38 @@ struct DeviceOptionsSection: View {
                 }
             }
 #endif
-        } header: {
-            Text(m.deviceName)
-        } footer: {
-            if let footer { Text(footer) }
+            }
+            Section {
+#if os(macOS)
+                macJailbreakRows
+#else
+            Button { confirmJB = true } label: {
+                HStack {
+                    Label(m.jailbreak == .failed ? "Try Jailbreak Again" : "Jailbreak \(m.device.kind)", systemImage: "lock.open")
+                    Spacer()
+                    if jbBusy { ProgressView().controlSize(.small) }
+                    if m.jailbreak == .done { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                }
+            }
+            .disabled(!(m.jailbreak == .none || m.jailbreak == .failed))
+            if m.jailbreak == .done {
+                Button { if !m.safeModeQueued { confirmSafe = true } } label: {
+                    HStack {
+                        Label("Restart in Safe Mode", systemImage: "shield.lefthalf.filled").opacity(m.safeModeQueued ? 0.4 : 1)
+                        Spacer()
+                        if m.safeModeQueued { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        Button { infoSafe = true } label: { Image(systemName: "info.circle") }
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+#endif
+                SSHPortRow()
+            } header: {
+                Text("Jailbreak")
+            } footer: {
+                if let footer { Text(footer) }
+            }
         }
         .alert("Touch ID", isPresented: $infoFinger) {
             Button("OK", role: .cancel) {}
@@ -459,22 +467,6 @@ extension DeviceOptionsSection {
             Text("Erase Device")
             Text("Deletes the downloaded iOS itself, to free space or fix a broken download. It can be restored again.")
         }
-        LabeledContent {
-            if jbBusy { ProgressView().controlSize(.small) }
-            else if m.jailbreak == .done { Text("Jailbroken").foregroundStyle(.secondary) }
-            else { Button(m.jailbreak == .failed ? "Try Again…" : "Jailbreak…") { confirmJB = true }.disabled(m.jailbreak == .pending) }
-        } label: {
-            Text("Jailbreak")
-            Text("Installs Cydia (8 MB download) in iOS \(m.osVersion).")
-        }
-        if m.jailbreak == .done {
-            LabeledContent {
-                Button(m.safeModeQueued ? "Queued" : "Restart…") { confirmSafe = true }.disabled(m.safeModeQueued)
-            } label: {
-                Text("Restart in Safe Mode")
-                Text("SpringBoard starts once without tweaks, so a bad one can be removed in Cydia.")
-            }
-        }
         if m.touchID {
             Toggle(isOn: $m.fingerKnown) {
                 Text("Enrolled Finger")
@@ -493,6 +485,25 @@ extension DeviceOptionsSection {
             Toggle(isOn: $m.precompile) {
                 Text("Precompiled System Code")
                 Text("Keeps translated system code after the first start, so later starts use less CPU. Applies at the next start.")
+            }
+        }
+    }
+
+    @ViewBuilder var macJailbreakRows: some View {
+        LabeledContent {
+            if jbBusy { ProgressView().controlSize(.small) }
+            else if m.jailbreak == .done { Text("Jailbroken").foregroundStyle(.secondary) }
+            else { Button(m.jailbreak == .failed ? "Try Again…" : "Jailbreak…") { confirmJB = true }.disabled(m.jailbreak == .pending) }
+        } label: {
+            Text("Jailbreak")
+            Text("Installs Cydia (8 MB download) in iOS \(m.osVersion).")
+        }
+        if m.jailbreak == .done {
+            LabeledContent {
+                Button(m.safeModeQueued ? "Queued" : "Restart…") { confirmSafe = true }.disabled(m.safeModeQueued)
+            } label: {
+                Text("Restart in Safe Mode")
+                Text("SpringBoard starts once without tweaks, so a bad one can be removed in Cydia.")
             }
         }
     }
