@@ -11,6 +11,8 @@
 // registers the app (uicache) and SpringBoard swaps the icon as for a finished App Store download. No respring.
 // Any other PDF goes to WebKit unchanged.
 typedef unsigned int uint32_t;
+// Weak imports: a process that inherits the insert without CoreFoundation (a shell Cydia runs) must still load.
+#define WEAK __attribute__((weak_import))
 typedef unsigned char uint8_t;
 typedef unsigned long size_t;
 typedef signed char BOOL;
@@ -26,7 +28,7 @@ Method class_getInstanceMethod(Class, SEL);
 IMP method_setImplementation(Method, IMP);
 id objc_msgSend(id, SEL, ...);
 const uint8_t* CFDataGetBytePtr(const void*);
-long CFDataGetLength(const void*);
+WEAK long CFDataGetLength(const void*);
 int open(const char*, int, ...);
 int close(int);
 int write(int, const void*, unsigned long);
@@ -36,24 +38,29 @@ int usleep(unsigned);
 long read(int, void*, unsigned long);
 int notify_post(const char*);
 void* dlopen(const char*, int);
+char* getenv(const char*);
+int setenv(const char*, const char*, int);
+int unsetenv(const char*);
+char* strstr(const char*, const char*);
+size_t strlen(const char*);
 Class objc_allocateClassPair(Class, const char*, size_t);
 void objc_registerClassPair(Class);
 BOOL class_addMethod(Class, SEL, IMP, const char*);
 IMP class_getMethodImplementation(Class, SEL);
 void objc_msgSend_stret(void);
 typedef const void* CFTypeRef;
-CFTypeRef CFStringCreateWithCString(const void*, const char*, unsigned);
-CFTypeRef CFArrayCreate(const void*, const void**, long, const void*);
-extern const char kCFTypeArrayCallBacks[];
+WEAK CFTypeRef CFStringCreateWithCString(const void*, const char*, unsigned);
+WEAK CFTypeRef CFArrayCreate(const void*, const void**, long, const void*);
+WEAK extern const char kCFTypeArrayCallBacks[];
 typedef double CFAbsoluteTime;
-CFAbsoluteTime CFAbsoluteTimeGetCurrent(void);
-CFTypeRef CFRunLoopGetMain(void);
-CFTypeRef CFRunLoopTimerCreate(const void*, CFAbsoluteTime, double, unsigned long, long, void (*)(CFTypeRef, void*), void*);
-void CFRunLoopAddTimer(CFTypeRef, CFTypeRef, CFTypeRef);
-void CFRunLoopTimerInvalidate(CFTypeRef);
-extern const CFTypeRef kCFRunLoopCommonModes;
-CFTypeRef CFNotificationCenterGetDarwinNotifyCenter(void);
-void CFNotificationCenterAddObserver(CFTypeRef, const void*, void (*)(CFTypeRef, void*, CFTypeRef, const void*, CFTypeRef),
+WEAK CFAbsoluteTime CFAbsoluteTimeGetCurrent(void);
+WEAK CFTypeRef CFRunLoopGetMain(void);
+WEAK CFTypeRef CFRunLoopTimerCreate(const void*, CFAbsoluteTime, double, unsigned long, long, void (*)(CFTypeRef, void*), void*);
+WEAK void CFRunLoopAddTimer(CFTypeRef, CFTypeRef, CFTypeRef);
+WEAK void CFRunLoopTimerInvalidate(CFTypeRef);
+WEAK extern const CFTypeRef kCFRunLoopCommonModes;
+WEAK CFTypeRef CFNotificationCenterGetDarwinNotifyCenter(void);
+WEAK void CFNotificationCenterAddObserver(CFTypeRef, const void*, void (*)(CFTypeRef, void*, CFTypeRef, const void*, CFTypeRef),
                                      CFTypeRef, const void*, long);
 typedef struct { float x, y, w, h; } CGRect;
 typedef struct objc_ivar* Ivar;
@@ -145,10 +152,10 @@ static void finished(id self, SEL cmd, id ds) {
             if (fd < 0) { say("[jbme] host has no JailbreakMe install (/dev/purplish/jbme)\n"); return; }
             close(fd);
             notify_post("com.purplish.jbme.start");   // SpringBoard: the downloading Cydia icon
-            // Safari leaves for the Home screen, where Cydia is coming in. This runs on WebKit's thread: UIKit only on
-            // the main one.
+            // Safari goes back to the Home screen, where Cydia is coming in, as if Home were pressed (it stays in the
+            // background; nothing is killed). This runs on WebKit's thread: UIKit only on the main one.
             ((void (*)(id, SEL, SEL, id, BOOL))objc_msgSend)(msg0((id)objc_getClass("UIApplication"), "sharedApplication"),
-                sel_registerName("performSelectorOnMainThread:withObject:waitUntilDone:"), sel_registerName("terminateWithSuccess"), 0, 0);
+                sel_registerName("performSelectorOnMainThread:withObject:waitUntilDone:"), sel_registerName("suspend"), 0, 0);
             return;
         }
         snprintf(line, sizeof line, "[jbme] PDF %ld bytes sha256 %s: not a JailbreakMe payload\n", n, hex);
@@ -316,12 +323,37 @@ static void start(CFTypeRef center, void* observer, CFTypeRef name, const void* 
     say("[jbme] downloading Cydia icon on the Home screen\n");
 }
 
+// SpringBoard's children (apps, and the shells Cydia runs through cydo) inherit its environment: take this dylib out
+// of DYLD_INSERT_LIBRARIES, keeping any other inserted library.
+static void drop_from_insert(void) {
+    static const char me[] = "/usr/lib/purplish/jbme.dylib";
+    const char* v = getenv("DYLD_INSERT_LIBRARIES");
+    if (!v || !strstr(v, me)) return;
+    char buf[1024];
+    size_t n = 0;
+    for (const char* p = v; *p && n < sizeof buf - 1;) {
+        const char* e = p;
+        while (*e && *e != ':') e++;
+        size_t len = (size_t)(e - p);
+        int mine = len == sizeof me - 1 && strstr(p, me) == p;
+        if (!mine && len && n + len + 1 < sizeof buf) {
+            if (n) buf[n++] = ':';
+            for (size_t i = 0; i < len; i++) buf[n++] = p[i];
+        }
+        p = *e ? e + 1 : e;
+    }
+    buf[n] = 0;
+    if (n) setenv("DYLD_INSERT_LIBRARIES", buf, 1);
+    else unsetenv("DYLD_INSERT_LIBRARIES");
+}
+
 __attribute__((constructor)) static void jbme_init(void) {
-    if (!objc_getClass("NSObject")) return;
+    if (!&CFRunLoopGetMain || !objc_getClass("NSObject")) return;
     if (objc_getClass("SpringBoard") && objc_getClass("SBDownloadingIcon")) {
         // This dylib names no CoreFoundation dependency (stub link), so its initializer can run before CF's: dlopen
         // runs CF's initializers first.
         if (!dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 1)) return;
+        drop_from_insert();
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), 0, start, str("com.purplish.jbme.start"), 0, 4);
         return;
     }
