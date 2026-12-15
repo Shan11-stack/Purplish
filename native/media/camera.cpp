@@ -119,7 +119,7 @@ struct CameraClient : UserClient {
 
 // The JPEG hardware a still is written with (Celestial). Scalar 2 (no arguments), then struct 3: 88 bytes in
 // {source id, source size, destination id, destination size, 0, width, height, level, ...}, 88 bytes out with the
-// JPEG's length in w4; the file goes to the destination surface. Everything else is refused (software decode).
+// JPEG's length in w4; the file goes to the destination surface. Decode: see decode() below.
 struct JpegClient : UserClient {
     std::shared_ptr<gfx::Gfx> g;
     explicit JpegClient(std::shared_ptr<gfx::Gfx> gg) : g(std::move(gg)) {}
@@ -171,12 +171,122 @@ struct JpegClient : UserClient {
         return true;
     }
 
+    // Decode (scalar 0, then struct 1, same 88-byte layout as encode): the JPEG file in the source surface, decoded
+    // and scaled to width x height into the destination surface in its own pixel format (Cover Flow: bi-planar 4:2:0,
+    // 608x608 for a 600x600 cover). Celestial has no software fallback on this path (MPPipelineJPEGDecoder ->
+    // FigCreateIOSurfaceFromJPEG), so a refusal left every Cover Flow cover a placeholder.
+    bool decode(const uint32_t* w) {
+        gfx::Surface s, d;
+        {
+            std::lock_guard<std::mutex> lk(g->mu);
+            auto ps = g->find(w[0]);
+            auto pd = g->find(w[2]);
+            if (!ps || !pd) return false;
+            s = *ps;
+            d = *pd;
+        }
+        const uint8_t* file = nullptr;
+        size_t len = 0;
+        if (s.hasHost() && s.offset < s.stateOff) {
+            file = s.hostBase() + s.offset;
+            len = s.stateOff - s.offset;
+        } else if (s.wrapAlias && s.wrapDelta < s.wrapAliasLen) {
+            file = s.wrapAlias.get() + s.wrapDelta;
+            len = s.wrapAliasLen - s.wrapDelta;
+        }
+        if (w[1]) len = std::min<size_t>(len, w[1]);
+        int wd = (int)w[5], ht = (int)w[6];
+        if (!file || !len || !d.hasHost() || wd <= 0 || ht <= 0 || wd > 8192 || ht > 8192) return false;
+        uint8_t* base = d.hostBase();
+        const uint32_t pf = d.pixelFormat;
+        const bool full = pf == 0x34323066 || pf == 0x79757666;   // '420f' / 'yuvf'
+        auto inside = [&](uint64_t off, uint64_t row, uint64_t rows) { return off + row * rows <= d.stateOff; };
+        std::vector<uint8_t> rgb;
+        auto yuv = [&](const uint8_t* p, int& Y, int& U, int& V) {   // BT.601
+            int r = p[0], gg = p[1], b = p[2];
+            if (full) {
+                Y = (77 * r + 150 * gg + 29 * b + 128) >> 8;
+                U = ((-43 * r - 85 * gg + 128 * b + 128) >> 8) + 128;
+                V = ((128 * r - 107 * gg - 21 * b + 128) >> 8) + 128;
+            } else {
+                Y = ((66 * r + 129 * gg + 25 * b + 128) >> 8) + 16;
+                U = ((-38 * r - 74 * gg + 112 * b + 128) >> 8) + 128;
+                V = ((112 * r - 94 * gg - 18 * b + 128) >> 8) + 128;
+            }
+            Y = std::clamp(Y, 0, 255); U = std::clamp(U, 0, 255); V = std::clamp(V, 0, 255);
+        };
+        if (d.planes.size() >= 2) {   // bi-planar 4:2:0: Y, then interleaved CbCr at half size
+            const auto& P = d.planes[0];
+            const auto& C = d.planes[1];
+            wd = std::min<int>(wd, (int)P.width); ht = std::min<int>(ht, (int)P.height);
+            if (!inside(P.offset, P.bytesPerRow, ht) || !inside(C.offset, C.bytesPerRow, (ht + 1) / 2) ||
+                P.bytesPerRow < (uint32_t)wd || C.bytesPerRow < (uint32_t)(wd + 1) / 2 * 2)
+                return false;
+            if (!camera::decode(file, len, wd, ht, rgb)) return false;
+            for (int r = 0; r < ht; r++)
+                for (int x = 0; x < wd; x++) {
+                    int Y, U, V;
+                    yuv(&rgb[((size_t)r * wd + x) * 4], Y, U, V);
+                    base[P.offset + (size_t)r * P.bytesPerRow + x] = (uint8_t)Y;
+                    if (!(r & 1) && !(x & 1)) {
+                        uint8_t* c = base + C.offset + (size_t)(r / 2) * C.bytesPerRow + x;
+                        c[0] = (uint8_t)U; c[1] = (uint8_t)V;
+                    }
+                }
+        } else if (pf == 0x79757673 || pf == 0x79757666 || pf == 0x32767579) {   // 'yuvs' / 'yuvf' (Y Cb Y Cr), '2vuy' (Cb Y Cr Y)
+            wd = std::min<int>(wd, (int)d.width); ht = std::min<int>(ht, (int)d.height);
+            if (!inside(d.offset, d.bytesPerRow, ht) || d.bytesPerRow < (uint32_t)(wd + 1) / 2 * 4) return false;
+            if (!camera::decode(file, len, wd, ht, rgb)) return false;
+            const bool cbFirst = pf == 0x32767579;
+            for (int r = 0; r < ht; r++)
+                for (int x = 0; x < wd; x++) {
+                    int Y, U, V;
+                    yuv(&rgb[((size_t)r * wd + x) * 4], Y, U, V);
+                    uint8_t* q = base + d.offset + (size_t)r * d.bytesPerRow + (size_t)(x & ~1) * 2;
+                    q[cbFirst ? 1 + (x & 1) * 2 : (x & 1) * 2] = (uint8_t)Y;
+                    if (!(x & 1)) { q[cbFirst ? 0 : 1] = (uint8_t)U; q[cbFirst ? 2 : 3] = (uint8_t)V; }
+                }
+        } else if (d.bytesPerElement == 4) {   // 32-bit: 'BGRA' (memory order B G R A) unless 'RGBA'
+            wd = std::min<int>(wd, (int)d.width); ht = std::min<int>(ht, (int)d.height);
+            if (!inside(d.offset, d.bytesPerRow, ht) || d.bytesPerRow < (uint32_t)wd * 4) return false;
+            if (!camera::decode(file, len, wd, ht, rgb)) return false;
+            const bool rgba = pf == 0x52474241;
+            for (int r = 0; r < ht; r++)
+                for (int x = 0; x < wd; x++) {
+                    const uint8_t* p = &rgb[((size_t)r * wd + x) * 4];
+                    uint8_t* q = base + d.offset + (size_t)r * d.bytesPerRow + (size_t)x * 4;
+                    q[0] = rgba ? p[0] : p[2]; q[1] = p[1]; q[2] = rgba ? p[2] : p[0]; q[3] = 255;
+                }
+        } else {
+            static int warned;
+            if (warned++ < 4) fprintf(stderr, "[camera] jpeg decode: destination format 0x%08x not handled\n", pf);
+            return false;
+        }
+        std::lock_guard<std::mutex> lk(g->mu);
+        if (auto pd = g->find(w[2])) { pd->seed++; g->writeState(*pd); }
+        return true;
+    }
+
     int externalMethod(uint32_t sel, const uint64_t*, uint32_t, const void* sin, size_t sinSize, uint64_t*, uint32_t* nout,
                        void* sout, size_t* soutSize) override {
         if (nout) *nout = 0;
         size_t outMax = soutSize ? *soutSize : 0;
         if (soutSize) *soutSize = 0;
-        if (sel == 2) return kIOReturnSuccess;
+        if (sel == 2 || sel == 0) return kIOReturnSuccess;   // prepare: encode (2), decode (0)
+        if (sel == 1 && sin && sinSize >= 32) {
+            const uint32_t* w = (const uint32_t*)sin;
+            bool ok = decode(w);
+            static int logged;
+            if (!ok || logged++ < 4)
+                fprintf(stderr, "[camera] jpeg decode %ux%u into surface %u: %s\n", w[5], w[6], w[2], ok ? "ok" : "failed");
+            if (!ok) return gfx::kIOReturnError;
+            if (sout && outMax) {   // hand the request back (the guest reads nothing we know of)
+                memset(sout, 0, outMax);
+                memcpy(sout, sin, std::min(outMax, sinSize));
+                *soutSize = outMax;
+            }
+            return kIOReturnSuccess;
+        }
         if (sel == 3 && sin && sinSize >= 32 && sout && outMax >= 20) {
             const uint32_t* w = (const uint32_t*)sin;
             uint32_t length = 0;
@@ -194,9 +304,16 @@ struct JpegClient : UserClient {
 }  // namespace
 
 void registerCamera(std::shared_ptr<gfx::Gfx> g) {
-    if (!profile::camera_plugin() || !g) return;
-    kern::iokit::register_service("AppleH1CamIn", {"AppleH1CamIn"}, "<dict></dict>");
-    kern::iokit::register_user_client("AppleH1CamIn", [](const std::string&, uint32_t) { return std::make_unique<CameraClient>(); });
+    if (!g) return;
+    const char* v = profile::os().version;
+    // The JPEG hardware is on every iOS 6 device, camera or not: without the service the Music app's Cover Flow
+    // (MPPipelineJPEGDecoder) gives up on a cover before reading it (iPod touch 5G, iPad mini).
+    const bool jpeg = profile::camera_plugin() || (v[0] == '6' && v[1] == '.');
+    if (profile::camera_plugin()) {
+        kern::iokit::register_service("AppleH1CamIn", {"AppleH1CamIn"}, "<dict></dict>");
+        kern::iokit::register_user_client("AppleH1CamIn", [](const std::string&, uint32_t) { return std::make_unique<CameraClient>(); });
+    }
+    if (!jpeg) return;
     kern::iokit::register_service("AppleJPEGDriver", {"AppleJPEGDriver"}, "<dict></dict>");
     kern::iokit::register_user_client("AppleJPEGDriver", [g](const std::string&, uint32_t) { return std::make_unique<JpegClient>(g); });
 }

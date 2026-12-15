@@ -204,4 +204,30 @@ bool jpeg(const uint8_t* y, size_t yRow, const uint8_t* uv, size_t uvRow, int w,
     }
     return ok;
 }
+
+bool decode(const uint8_t* file, size_t len, int w, int h, std::vector<uint8_t>& rgbx) {
+    if (!file || !len || w <= 0 || h <= 0) return false;
+    bool ok = false;
+    @autoreleasepool {
+        CFDataRef data = CFDataCreateWithBytesNoCopy(nullptr, file, (CFIndex)len, kCFAllocatorNull);
+        CGImageSourceRef src = data ? CGImageSourceCreateWithData(data, nullptr) : nullptr;
+        CGImageRef img = src ? CGImageSourceCreateImageAtIndex(src, 0, nullptr) : nullptr;
+        if (img) {
+            rgbx.assign((size_t)w * h * 4, 0);
+            CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef ctx = CGBitmapContextCreate(rgbx.data(), w, h, 8, (size_t)w * 4, cs, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+            if (ctx) {
+                CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+                CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+                CGContextRelease(ctx);
+                ok = true;
+            }
+            CGColorSpaceRelease(cs);
+            CGImageRelease(img);
+        }
+        if (src) CFRelease(src);
+        if (data) CFRelease(data);
+    }
+    return ok;
+}
 }  // namespace media::camera
