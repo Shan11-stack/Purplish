@@ -287,7 +287,8 @@ static const Firmware kFirmware[] = {
      "2360d83b606481a5ca080fe7a6fc64f8d5a5556413dfcf3e1277fe564734ee0b188798b8",
      "f6bc717e5d5963fe15a7072ef9f914a5", "6efb1ebfa5b73ab29ec5e070c78f1aad"},
     // iOS 4.2.1 on the iPod touch 2G, bring-up: the last OS for this board. Keys "Jasper_8C148_(iPod2,1)" from the archived
-    // iPhone Wiki (RootFS 038-0014-002.dmg; DeviceTree.n72ap.img3); IPSW from the archive.org item as for 3.1.3.
+    // iPhone Wiki (RootFS 038-0014-002.dmg; DeviceTree.n72ap.img3); IPSW from the archive.org item as for 3.1.3,
+    // SHA-1 b9efddc7bb4350c237a8d3846af61bbfc8a2f647.
     {"ios4.2.1", "iPod2,1", "4.2.1", "8C148", "n72ap",
      "https://archive.org/download/ipod-touch-2g-ipsw/iPod2,1_4.2.1_8C148_Restore.ipsw",
      "iPod2,1_4.2.1_8C148_Restore.ipsw", 363553480ull,
