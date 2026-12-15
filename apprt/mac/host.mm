@@ -328,8 +328,7 @@ static std::string ipa_queue_dir(void) { return g_base + "/ipa-queue"; }
 
 // The insert rule is process-wide env: set or cleared on every boot. A rule left from an iOS 6 boot made every app
 // of a later boot in the same process (device switch, e.g. to iOS 3.1.3) die in dyld: "could not load inserted library".
-static void set_app_compat_env(bool on) {
-    static const std::string rule = "/mobile/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/appcompat.dylib";
+static void set_exec_rule(const std::string& rule, bool on) {
     const char* cur = getenv("IOSUSER_EXEC_ENV");
     std::string v;
     for (std::string s = cur ? cur : ""; !s.empty();) {
@@ -341,6 +340,23 @@ static void set_app_compat_env(bool on) {
     if (on) v += (v.empty() ? "" : ";") + rule;
     if (v.empty()) unsetenv("IOSUSER_EXEC_ENV");
     else setenv("IOSUSER_EXEC_ENV", v.c_str(), 1);
+}
+static void set_app_compat_env(bool on) {
+    set_exec_rule("/mobile/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/appcompat.dylib", on);
+}
+// TLS 1.2 for iOS 4.x (apprt/ios/guest/tls/tlsshim.c), as on the iPhone (apprt/ios/main.mm seed_tls_shim).
+static const char* const kTlsShimRule = "/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/tlsshim.dylib";
+static void seed_tls_shim(const std::string& ov) {
+    NSString* dylib = [NSBundle.mainBundle pathForResource:@"tlsshim" ofType:@"guest"];
+    if (!dylib) { LOG("no tlsshim.dylib in this build: iOS 4 HTTPS stays TLS 1.0"); return; }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(ov + "/usr/lib/purplish", ec);
+    if (!fs::copy_file(dylib.UTF8String, ov + "/usr/lib/purplish/tlsshim.dylib", fs::copy_options::overwrite_existing, ec)) {
+        LOG("tlsshim: seed failed (%s)", ec.message().c_str());
+        return;
+    }
+    set_exec_rule(kTlsShimRule, true);
 }
 static void seed_app_compat(const std::string& ov) {
     NSString* dylib = [NSBundle.mainBundle pathForResource:@"appcompat" ofType:@"guest"];
@@ -358,6 +374,9 @@ static void seed_app_compat(const std::string& ov) {
 static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     // The per-app fixes are iOS 6 only (apprt/ios/guest/appcompat.c), as on the iPhone.
     set_app_compat_env(false);
+    set_exec_rule(kTlsShimRule, false);
+    if (const ipsw::Firmware* f4 = ipsw::known_firmware(profile_name()); f4 && f4->version[0] == '4' && f4->version[1] == '.')
+        seed_tls_shim(ov);
     if (const ipsw::Firmware* f6 = ipsw::known_firmware(profile_name()); f6 && f6->version[0] == '6' && f6->version[1] == '.')
         seed_app_compat(ov);
     NSBundle* b = NSBundle.mainBundle;

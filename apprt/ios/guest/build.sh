@@ -25,9 +25,33 @@ rm -r "$o6"
 # appcompat.dylib: per-app fixes, inserted into user apps (see appcompat.c)
 xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -mno-thumb -O1 -w -dynamiclib \
   -install_name /usr/lib/purplish/appcompat.dylib "$here/appcompat.c" -L"$here" -lSystem -lobjc -o "$out/appcompat.dylib"
+# tlsshim.dylib: TLS 1.2 for iOS 4.x guests (see tls/tlsshim.c): mbedTLS (external-sources/mbedtls) + the root list.
+# Compiled against the SDK's C headers (types only), linked against the stub libSystem like the others. Skipped, with
+# a warning, without the mbedtls checkout (tools/fetch-external-sources.sh): the other helpers do not need it.
+root=$(cd "$here/../../.." && pwd)
+mb="$root/external-sources/mbedtls"
+if [ -f "$mb/library/ssl_tls.c" ]; then
+  sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+  to="$out/tlsobj"; mkdir -p "$to"
+  python3 -I "$root/native/tools/truststore/make_truststore.py" "$root/native/tools/truststore/roots.pem" "$to/roots.inc" >/dev/null
+  tcc() { xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot "$sdk" -mno-thumb -O2 -w -fno-stack-protector \
+    -D_FORTIFY_SOURCE=0 -I"$mb/include" -I"$to" -DMBEDTLS_CONFIG_FILE="\"$here/tls/mbedtls_config.h\"" "$@"; }
+  for c in "$mb"/library/*.c; do
+    o="$to/$(basename "$c" .c).o"
+    [ "$o" -nt "$c" ] && [ "$o" -nt "$here/tls/mbedtls_config.h" ] || tcc -c "$c" -o "$o"
+  done
+  tcc -c "$here/tls/tlsshim.c" -o "$to/tlsshim.o.main"
+  xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -dynamiclib -Wl,-dead_strip \
+    -install_name /usr/lib/purplish/tlsshim.dylib "$to/tlsshim.o.main" "$to"/*.o -L"$here" -lSystem -lgcc_s.1 \
+    -o "$out/tlsshim.dylib"
+else
+  rm -f "$out/tlsshim.dylib"
+  echo "build.sh: warning: no $mb (tools/fetch-external-sources.sh): no tlsshim.dylib, iOS 4 HTTPS stays TLS 1.0" >&2
+fi
 command -v ldid >/dev/null || { echo "build.sh: ldid not found (brew install ldid): appinstalld needs its entitlement" >&2; exit 1; }
 ldid -S"$here/appinstalld.entitlements" "$out/appinstalld"
 # armv6 too (iOS 3.0 on the 3G runs it): without com.apple.itunesstored.private, itunesstored ignores its
 # ISMessageAddDownload and the App Store path (placeholder icon + progress) never starts.
 ldid -S"$here/appinstalld.entitlements" "$out/appinstalld.armv6"
 ldid -S "$out/appcompat.dylib"
+[ ! -f "$out/tlsshim.dylib" ] || ldid -S "$out/tlsshim.dylib"

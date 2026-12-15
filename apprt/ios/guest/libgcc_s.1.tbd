@@ -1,0 +1,9 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ armv7-ios ]
+install-name: /usr/lib/libgcc_s.1.dylib
+current-version: 1
+exports:
+  - targets: [ armv7-ios ]
+    symbols: [ ___udivsi3, ___umodsi3, ___udivdi3, ___umoddi3, ___divsi3, ___modsi3, ___divdi3, ___moddi3 ]
+...

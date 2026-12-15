@@ -92,6 +92,7 @@ if command -v ldid >/dev/null && "$ROOT/apprt/ios/guest/build.sh" "$GUEST"; then
   cp "$GUEST/appinstalld.armv6" "$R/appinstalld-armv6.guest"     # iPhone OS 1/2
   cp "$GUEST/syslogd-wrap.armv6" "$R/syslogd-wrap-armv6.guest"
   cp "$GUEST/appcompat.dylib" "$R/appcompat.guest"
+  if [ -f "$GUEST/tlsshim.dylib" ]; then cp "$GUEST/tlsshim.dylib" "$R/tlsshim.guest"; else rm -f "$R/tlsshim.guest"; fi
 else
   echo "warning: guest helpers not built (needs ldid): the app is built without IPA installs" >&2
 fi

@@ -9,3 +9,6 @@
 [submodule "external-sources/speex"]
 	path = external-sources/speex
 	url = https://github.com/xiph/speex.git
+[submodule "external-sources/mbedtls"]
+	path = external-sources/mbedtls
+	url = https://github.com/Mbed-TLS/mbedtls.git

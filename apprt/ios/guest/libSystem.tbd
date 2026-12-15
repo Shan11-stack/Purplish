@@ -8,5 +8,8 @@ exports:
     symbols: [ dyld_stub_binder, ___stack_chk_guard, ___stack_chk_fail, _exit, __exit, _fork, _execv, _getpid, _kill,
                _usleep, _open, _read, _write, _close, _rename, _link, _unlink, _mkdir, _chmod, _opendir, _readdir, _closedir,
                _strlen, _strcmp, _memcmp, _memcpy, _memset, _snprintf, _dlopen, _dlsym,
-               __dyld_get_image_header, __dyld_get_image_vmaddr_slide, _time, _notify_post, __NSConcreteGlobalBlock ]
+               __dyld_get_image_header, __dyld_get_image_vmaddr_slide, _time, _notify_post, __NSConcreteGlobalBlock,
+               __dyld_image_count, __dyld_get_image_name, _malloc, _calloc, _free, _getenv, _gmtime_r, _gettimeofday,
+               _inet_pton, _memchr, _memmove, _strchr, _strncmp, _strstr, _wcslen, _pthread_once, _pthread_mutex_init,
+               _pthread_mutex_destroy, _pthread_mutex_lock, _pthread_mutex_unlock, _vsnprintf ]
 ...

@@ -127,6 +127,16 @@ line:
 > NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 > SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+## Mbed TLS (`external-sources/mbedtls`, not in git)
+
+- Source: https://github.com/Mbed-TLS/mbedtls (v3.6.8)
+- Licence: Apache-2.0 OR GPL-2.0-or-later; used here under Apache-2.0
+  (`external-sources/mbedtls/LICENSE`)
+- Compiled into the guest `tlsshim.dylib` (`apprt/ios/guest/tls/`), which gives
+  iOS 4 apps TLS 1.2.
+
+> Copyright The Mbed TLS Contributors
+
 ## Boost (headers)
 
 - Licence: Boost Software License 1.0

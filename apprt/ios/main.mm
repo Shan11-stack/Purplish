@@ -602,8 +602,7 @@ static std::string ipa_queue_dir(void) { return std::string(NSHomeDirectory().UT
 // IOSUSER_EXEC_ENV (appended to any value from purplish.env). Each fix checks for its exact binary first.
 // The insert rule is process-wide env: set or cleared on every boot. A rule left from an iOS 6 boot made every app
 // of a later boot in the same process (device switch, e.g. to iOS 3.1.3) die in dyld: "could not load inserted library".
-static void set_app_compat_env(bool on) {
-    static const std::string rule = "/mobile/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/appcompat.dylib";
+static void set_exec_rule(const std::string& rule, bool on) {
     const char* cur = getenv("IOSUSER_EXEC_ENV");
     std::string v;
     for (std::string s = cur ? cur : ""; !s.empty();) {
@@ -616,6 +615,13 @@ static void set_app_compat_env(bool on) {
     if (v.empty()) unsetenv("IOSUSER_EXEC_ENV");
     else setenv("IOSUSER_EXEC_ENV", v.c_str(), 1);
 }
+static void set_app_compat_env(bool on) {
+    set_exec_rule("/mobile/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/appcompat.dylib", on);
+}
+// TLS 1.2 for iOS 4.x (apprt/ios/guest/tls/tlsshim.c): its SecureTransport stops at TLS 1.0, which most HTTPS servers
+// refuse. tlsshim.dylib, inserted into every app (system and user: "/Applications/" matches both), runs CFNetwork's
+// TLS on mbedTLS with today's root list. Seeded every boot; the rule is set or cleared every boot like appcompat's.
+static const char* const kTlsShimRule = "/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/tlsshim.dylib";
 static void seed_app_compat(const std::string& ov) {
     std::string dylib = guest_resource(@"appcompat");
     if (dylib.empty()) { LOG("no appcompat.dylib in this build (apprt/ios/guest not built): app fixes are off"); return; }
@@ -629,11 +635,26 @@ static void seed_app_compat(const std::string& ov) {
     set_app_compat_env(true);
 }
 
+static void seed_tls_shim(const std::string& ov) {
+    std::string dylib = guest_resource(@"tlsshim");
+    if (dylib.empty()) { LOG("no tlsshim.dylib in this build (apprt/ios/guest not built): iOS 4 HTTPS stays TLS 1.0"); return; }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(ov + "/usr/lib/purplish", ec);
+    if (!fs::copy_file(dylib, ov + "/usr/lib/purplish/tlsshim.dylib", fs::copy_options::overwrite_existing, ec)) {
+        LOG("tlsshim: seed failed (%s)", ec.message().c_str());
+        return;
+    }
+    set_exec_rule(kTlsShimRule, true);
+}
+
 static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     // App installs (appinstalld + the App Store path) are tested on iOS 3, 4, 5 and 6; other versions boot without them.
     // The per-app fixes (appcompat.dylib) are iOS 6 only.
     set_app_compat_env(false);   // seed_app_compat turns it back on (iOS 6)
+    set_exec_rule(kTlsShimRule, false);
     std::string om = os_major();
+    if (om == "4") seed_tls_shim(ov);
     if (om != "2"&& om != "3" && om != "4" && om != "5" && !is_ios6()) { LOG("iOS %s: app installs and app fixes are off (iOS 2-6 only for now)", om.c_str()); return false; }
     if (is_ios6()) seed_app_compat(ov);
     // iPhone OS 1/2 (armv6): the armv6 builds (armv6fix.py).
