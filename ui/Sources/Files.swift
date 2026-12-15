@@ -20,8 +20,8 @@ import UniformTypeIdentifiers
 
     init(fs: GuestFiles, name: String) { self.fs = fs; self.name = name }
 
-    static func join(_ dir: String, _ name: String) -> String { (dir == "/" ? "" : dir) + "/" + name }
-    static func parent(_ path: String) -> String {
+    nonisolated static func join(_ dir: String, _ name: String) -> String { (dir == "/" ? "" : dir) + "/" + name }
+    nonisolated static func parent(_ path: String) -> String {
         guard let i = path.lastIndex(of: "/"), i != path.startIndex else { return "/" }
         return String(path[..<i])
     }
@@ -87,8 +87,59 @@ private let filePlaces: [(title: String, path: String, icon: String)] = [
     ("Home", "/private/var/mobile", "house"),
     ("Media", "/private/var/mobile/Media", "photo.on.rectangle"),
     ("Documents", "/private/var/mobile/Documents", "doc"),
-    ("Apps", "/private/var/mobile/Applications", "square.grid.2x2"),
+    ("Apps", "/private/var/mobile/Applications", "square.grid.2x2"),                      // iOS 2-7
+    ("Apps", "/private/var/mobile/Containers/Bundle/Application", "square.grid.2x2"),     // iOS 8+
+    ("App Data", "/private/var/mobile/Containers/Data/Application", "tray.full"),
 ]
+
+/// Names for app container folders, which iOS names by UUID (as iFile shows them):
+///  - iOS 2-7 /var/mobile/Applications/<UUID>/<Name>.app and iOS 8+ /var/mobile/Containers/Bundle/Application/<UUID>/
+///    <Name>.app: the app's Info.plist (CFBundleDisplayName, else CFBundleName, else the .app's name);
+///  - iOS 8+ /var/mobile/Containers/Data/Application/<UUID>: the bundle id in the container's metadata plist, named
+///    from the bundle containers next to it.
+enum AppNames {
+    private static func bundleDir(_ dir: String) -> Bool {
+        dir.hasSuffix("/mobile/Applications") || dir.hasSuffix("/Containers/Bundle/Application")
+    }
+    private static func dataDir(_ dir: String) -> Bool { dir.hasSuffix("/Containers/Data/Application") }
+    private static func plist(_ fs: GuestFiles, _ path: String) -> [String: Any]? {
+        guard let d = try? fs.read(path, max: 4 << 20) else { return nil }
+        return (try? PropertyListSerialization.propertyList(from: d, format: nil)) as? [String: Any]
+    }
+    private static func looksLikeUUID(_ n: String) -> Bool { n.count == 36 && n.filter { $0 == "-" }.count == 4 }
+
+    /// (bundle id, name) of the app in one bundle container folder.
+    private static func app(_ fs: GuestFiles, _ folder: String) -> (id: String?, name: String)? {
+        guard let a = (try? fs.list(folder))?.first(where: { $0.isFolder && $0.name.hasSuffix(".app") }) else { return nil }
+        let info = plist(fs, a.path + "/Info.plist") ?? [:]
+        let nonEmpty = { (k: String) in (info[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        let name = nonEmpty("CFBundleDisplayName") ?? nonEmpty("CFBundleName") ?? String(a.name.dropLast(4))
+        return (info["CFBundleIdentifier"] as? String, name)
+    }
+
+    /// The entries of `dir` with appName filled in where it is an app container folder, sorted by what shows.
+    static func decode(_ fs: GuestFiles, dir: String, _ entries: [GuestFileEntry]) -> [GuestFileEntry] {
+        let bundle = bundleDir(dir), data = dataDir(dir)
+        guard bundle || data else { return entries }
+        var byID: [String: String] = [:]
+        if data {   // bundle id -> name, from ../../Bundle/Application
+            let b = FilesSession.parent(FilesSession.parent(dir)) + "/Bundle/Application"
+            for e in (try? fs.list(b)) ?? [] where e.isFolder {
+                if let a = app(fs, e.path), let id = a.id { byID[id] = a.name }
+            }
+        }
+        let out = entries.map { e -> GuestFileEntry in
+            guard e.isFolder, looksLikeUUID(e.name) else { return e }
+            var e = e
+            if bundle { e.appName = app(fs, e.path)?.name }
+            else if let id = plist(fs, e.path + "/.com.apple.mobile_container_manager.metadata.plist")?["MCMMetadataIdentifier"] as? String {
+                e.appName = byID[id] ?? id
+            }
+            return e
+        }
+        return out.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+}
 
 struct FolderPage: View {
     @EnvironmentObject var s: FilesSession
@@ -108,11 +159,8 @@ struct FolderPage: View {
     enum Naming: Identifiable { case newFolder, rename(GuestFileEntry); var id: String { if case .rename(let e) = self { return e.path }; return "" } }
 
     private var title: String { path == "/" ? s.name : String(path[path.index(after: path.lastIndex(of: "/")!)...]) }
-    private var places: [(title: String, path: String, icon: String)] {
-        guard path == "/" else { return [] }
-        let names = Set(entries.map(\.name))
-        return names.contains("private") || names.contains("var") ? filePlaces : []
-    }
+    @State private var placesFound: Set<String> = []   // "/" only: the places this iOS has
+    private var places: [(title: String, path: String, icon: String)] { filePlaces.filter { placesFound.contains($0.path) } }
 
     var body: some View {
         List {
@@ -166,14 +214,14 @@ struct FolderPage: View {
         }
         .alert(deleteTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete", role: .destructive) {
-                if let e = deleting { s.run("Deleting \(e.name)…") { try $0.remove(e.path) } }
+                if let e = deleting { s.run("Deleting \(e.title)…") { try $0.remove(e.path) } }
                 deleting = nil
             }
             Button("Cancel", role: .cancel) { deleting = nil }
         } message: {
             if let e = deleting {
-                Text(e.system ? "\(e.name) is part of iOS itself. Deleting it can stop apps or iOS from working; Reset User Data brings it back."
-                              : "\(e.name)\(e.isFolder ? " and everything in it" : "") will be deleted. This cannot be undone.")
+                Text(e.system ? "\(e.title) is part of iOS itself. Deleting it can stop apps or iOS from working; Reset User Data brings it back."
+                              : "\(e.title)\(e.appName != nil ? " (the app and its data in this folder)" : e.isFolder ? " and everything in it" : "") will be deleted. This cannot be undone.")
             }
         }
         .alert("Could Not Finish", isPresented: Binding(get: { s.error != nil }, set: { if !$0 { s.error = nil } })) {
@@ -203,7 +251,7 @@ struct FolderPage: View {
         HStack {
             Image(systemName: icon(e)).foregroundStyle(e.isFolder ? Color.accentColor : .secondary).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(e.name).lineLimit(1).truncationMode(.middle).foregroundStyle(e.system ? .secondary : .primary)
+                Text(e.title).lineLimit(1).truncationMode(.middle).foregroundStyle(e.system ? .secondary : .primary)
                 Text(detail(e)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -293,7 +341,7 @@ struct FolderPage: View {
 
     private var namingTitle: String { if case .rename = naming { return "Rename" }; return "New Folder" }
     private var namingAction: String { if case .rename = naming { return "Rename" }; return "Create" }
-    private var deleteTitle: String { "Delete \(deleting?.name ?? "")?" }
+    private var deleteTitle: String { "Delete \(deleting?.title ?? "")?" }
     private func valid(_ n: String) -> Bool {
         let t = n.trimmingCharacters(in: .whitespaces)
         return !t.isEmpty && !t.contains("/") && t != "." && t != ".."
@@ -342,8 +390,13 @@ struct FolderPage: View {
     private func reload() async {
         let fs = s.fs, dir = path
         let r: Result<[GuestFileEntry], Error> = await Task.detached(priority: .userInitiated) {
-            Result { try fs.list(dir) }
+            Result { AppNames.decode(fs, dir: dir, try fs.list(dir)) }
         }.value
+        if dir == "/" {
+            placesFound = await Task.detached(priority: .userInitiated) {
+                Set(filePlaces.map(\.path).filter { (try? fs.list($0)) != nil })
+            }.value
+        }
         switch r {
         case .success(let list): entries = list; loadError = nil
         case .failure(let e): entries = []; loadError = FilesSession.message(e)
@@ -353,7 +406,7 @@ struct FolderPage: View {
 
     private func icon(_ e: GuestFileEntry) -> String {
         switch e.kind {
-        case .folder: return e.name.hasSuffix(".app") ? "app" : "folder"
+        case .folder: return e.name.hasSuffix(".app") || e.appName != nil ? "app" : "folder"
         case .folderLink: return "folder.badge.questionmark"
         case .link: return "arrow.turn.up.right"
         case .other: return "questionmark.square"
@@ -371,6 +424,7 @@ struct FolderPage: View {
     }
     private func detail(_ e: GuestFileEntry) -> String {
         let date = e.modified.formatted(date: .abbreviated, time: .shortened)
+        if e.appName != nil { return e.name }   // the container's UUID
         switch e.kind {
         case .file: return "\(ByteCountFormatter.string(fromByteCount: e.size, countStyle: .file)), \(date)"
         case .folderLink, .link: return "Shortcut"

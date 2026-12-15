@@ -49,4 +49,12 @@ final class NativeGuestFiles: GuestFiles {
     func move(_ from: String, to: String) throws { try check(purplish_fs_move(root, overlay, from, to)) }
     func importItem(_ url: URL, to path: String) throws { try check(purplish_fs_import(root, overlay, url.path, path)) }
     func exportItem(_ path: String, to url: URL) throws { try check(purplish_fs_export(root, overlay, path, url.path)) }
+    func read(_ path: String, max: Int) throws -> Data {
+        var out: UnsafeMutablePointer<CChar>?
+        var len = 0
+        try check(purplish_fs_read(root, overlay, path, max, &out, &len))
+        defer { purplish_fs_free(out) }
+        guard let out, len > 0 else { return Data() }
+        return Data(bytes: out, count: len)
+    }
 }

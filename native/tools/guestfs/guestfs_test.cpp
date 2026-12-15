@@ -152,6 +152,16 @@ int main() {
         CHECK(get(H + "/out/b.plist") == "B" && get(H + "/out/c.plist") == "C");
         CHECK(purplish_fs_export(R.c_str(), O.c_str(), "/var/mobile/Lib", (H + "/out").c_str()) == EEXIST);
 
+        // Read a small file through /var; too big or a folder: refused.
+        {
+            char* out = nullptr;
+            size_t len = 0;
+            CHECK(purplish_fs_read(R.c_str(), O.c_str(), "/var/mobile/a.plist", 100, &out, &len) == 0 && len == 1 && out[0] == 'A');
+            purplish_fs_free(out);
+            CHECK(purplish_fs_read(R.c_str(), O.c_str(), "/var/mobile/a.plist", 0, &out, &len) == EFBIG);
+            CHECK(purplish_fs_read(R.c_str(), O.c_str(), "/var/mobile", 100, &out, &len) == EISDIR);
+        }
+
         // No overlay yet (iOS never started): refused.
         CHECK(purplish_fs_mkdir(R.c_str(), (base + "/none").c_str(), "/x") == ENXIO);
         guestfs_set_live(nullptr);

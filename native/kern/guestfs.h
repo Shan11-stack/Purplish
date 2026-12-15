@@ -29,6 +29,9 @@ int purplish_fs_move(const char* root, const char* overlay, const char* from, co
 // Copies a host file or folder (tree) to the guest path `to` (must not exist). New items get the guest owner of the
 // folder they land in (mobile under /var/mobile when it has none recorded).
 int purplish_fs_import(const char* root, const char* overlay, const char* host_from, const char* to);
+// A guest file's contents (symlinks followed), up to `max` bytes, malloc'd into *out (free with purplish_fs_free).
+// EFBIG when it is bigger. For small files the browser looks inside, e.g. an app's Info.plist for its name.
+int purplish_fs_read(const char* root, const char* overlay, const char* path, size_t max, char** out, size_t* len);
 // Copies a guest file or folder (tree) out to the host path `host_to` (must not exist).
 int purplish_fs_export(const char* root, const char* overlay, const char* from, const char* host_to);
 

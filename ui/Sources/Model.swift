@@ -168,6 +168,8 @@ struct GuestFileEntry: Identifiable, Hashable {
     enum Kind { case folder, file, folderLink, link, other }
     let name: String, path: String, kind: Kind, size: Int64, modified: Date
     let system: Bool   // part of iOS itself (the rootfs), not something added or changed since
+    var appName: String? = nil   // an app's container folder (a UUID): the app's name, from its Info.plist
+    var title: String { appName ?? name }
     var id: String { path }
     var isFolder: Bool { kind == .folder || kind == .folderLink }
 }
@@ -182,6 +184,7 @@ protocol GuestFiles: AnyObject {
     func move(_ from: String, to: String) throws
     func importItem(_ url: URL, to path: String) throws   // a host file or folder, copied to the new guest path
     func exportItem(_ path: String, to url: URL) throws   // a guest file or folder, copied to the new host path
+    func read(_ path: String, max: Int) throws -> Data   // a small guest file's contents (EFBIG past max)
 }
 
 /// One guest finger in screen pixels; id stays the same while the finger is down (UITouch pointer, 0 for the mouse).

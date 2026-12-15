@@ -411,3 +411,31 @@ extern "C" int purplish_fs_export(const char* root, const char* overlay, const c
         return e;
     });
 }
+
+extern "C" int purplish_fs_read(const char* root, const char* overlay, const char* path, size_t max, char** out, size_t* len) {
+    if (!path || !out || !len) return EINVAL;
+    *out = nullptr;
+    *len = 0;
+    return with_vfs(root, overlay, [&](const Vfs& v) {
+        std::string h = v.resolve(path, "/", true);
+        int fd = open(h.c_str(), O_RDONLY);
+        if (fd < 0) return errno;
+        struct stat st;
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return S_ISDIR(st.st_mode) ? EISDIR : EINVAL; }
+        if ((uint64_t)st.st_size > max) { close(fd); return EFBIG; }
+        char* p = (char*)malloc((size_t)st.st_size + 1);
+        if (!p) { close(fd); return ENOMEM; }
+        size_t got = 0;
+        while (got < (size_t)st.st_size) {
+            ssize_t n = read(fd, p + got, (size_t)st.st_size - got);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            got += (size_t)n;
+        }
+        close(fd);
+        p[got] = 0;
+        *out = p;
+        *len = got;
+        return 0;
+    });
+}
