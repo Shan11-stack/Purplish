@@ -4,7 +4,7 @@ import Metal
 import os
 #endif
 
-enum Route: Hashable { case interface, graphics, jit, storage }
+enum Route: Hashable { case device, interface, graphics, jit, storage }
 
 /// How the running phone is shown. fit (default): real size when the whole body fits, else scaled down to fit, centred;
 /// real: the 3D model at real size, resting at the bottom (as the drawn phone was), bezels trimmed on a short host;
@@ -339,7 +339,28 @@ final class EmuModel: ObservableObject {
             applyPrecompile()
         }
     }
-    private func applyPrecompile() { writeEnv("PURPLISH_PCACHE", precompile ? "1" : nil); backend.setPrecompile(precompile) }
+    private func applyPrecompile() {
+        writeEnv("PURPLISH_PCACHE", precompile ? "1" : nil); backend.setPrecompile(precompile)
+        applySSHPort()
+    }
+    /// Host port the guest's port 22 (OpenSSH's sshd) listens on, per device (2222 unless changed). Goes to purplish.env
+    /// and this process's environment as PURPLISH_SSH_PORT; the kernel reads it when sshd's socket is bound (iOS start).
+    static let defaultSSHPort = 2222
+    @Published private var sshPorts: [String: Int]
+    var sshPort: Int {
+        get { sshPorts[profile] ?? EmuModel.defaultSSHPort }
+        set {
+            guard (1...65535).contains(newValue) else { return }
+            sshPorts[profile] = newValue == EmuModel.defaultSSHPort ? nil : newValue
+            UserDefaults.standard.set(sshPorts, forKey: "sshPorts")
+            applySSHPort()
+        }
+    }
+    private func applySSHPort() {
+        let v = sshPort == EmuModel.defaultSSHPort ? nil : String(sshPort)
+        writeEnv("PURPLISH_SSH_PORT", v)
+        if let v { setenv("PURPLISH_SSH_PORT", v, 1) } else { unsetenv("PURPLISH_SSH_PORT") }
+    }
     @Published var precompileBytes: Int64 = 0
     @Published var precompileState = 0   // 0 none, 1 ready, 2 recording now
     var precompileAvailable: Bool { backend.hasPrecompile }
@@ -611,6 +632,7 @@ final class EmuModel: ObservableObject {
         jitCacheMB = Int(env["PURPLISH_POOL_MB"] ?? "") ?? 0
         precompileDefault = UserDefaults.standard.bool(forKey: "pcacheDefault")
         precompileOverride = UserDefaults.standard.dictionary(forKey: "pcacheOverride") as? [String: Bool] ?? [:]
+        sshPorts = UserDefaults.standard.dictionary(forKey: "sshPorts") as? [String: Int] ?? [:]
         // The device the host boots: launch env (tests) wins over purplish.env, as in the host.
         let prof = ProcessInfo.processInfo.environment["PURPLISH_PROFILE"] ?? env["PURPLISH_PROFILE"] ?? defaultProfile
         let known = devices.contains { $0.firmwares.contains { $0.profile == prof } }

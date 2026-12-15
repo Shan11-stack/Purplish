@@ -95,6 +95,7 @@ private struct DeviceSettingsTab: View {
     var body: some View {
         Form {
             DeviceOptionsSection()
+            SSHPortSection()
         }
         .formStyle(.grouped)
     }

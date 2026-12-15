@@ -157,12 +157,15 @@ Ret sys_bind(Kernel& k, const uint32_t* a) {
     if (!sa_in(k, a[1], a[2], sa, l, true)) return Ret::fail(EINVAL);
     net::rewrite_bind(&sa, l);
     // A guest sshd's port 22 is a privileged port on the host (an iPhone app may not bind it) and is
-    // Remote Login's on a Mac, so it listens on host port 2222: ssh -p 2222 root@<host>.
+    // Remote Login's on a Mac, so it listens on host port 2222 (PURPLISH_SSH_PORT, the device's Settings page):
+    // ssh -p 2222 root@<host>. Read at each bind, so a change applies when iOS next starts sshd's socket.
     if (sa.ss_family == AF_INET || sa.ss_family == AF_INET6) {
         uint16_t* port = sa.ss_family == AF_INET ? &((sockaddr_in*)&sa)->sin_port : &((sockaddr_in6*)&sa)->sin6_port;
         if (ntohs(*port) == 22) {
-            *port = htons(2222);
-            fprintf(stderr, "[net] %d bind: guest port 22 -> host port 2222\n", k.task().pid);
+            int hp = 2222;
+            if (const char* e = getenv("PURPLISH_SSH_PORT"); e && atoi(e) > 0 && atoi(e) < 65536) hp = atoi(e);
+            *port = htons((uint16_t)hp);
+            fprintf(stderr, "[net] %d bind: guest port 22 -> host port %d\n", k.task().pid, hp);
         }
     }
     int r = hostio::bind(s, (sockaddr*)&sa, l);

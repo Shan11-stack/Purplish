@@ -12,6 +12,7 @@ struct StartNav: View {
             SettingsPage()
                 .navigationDestination(for: Route.self) { r in
                     switch r {
+                    case .device: DevicePage()
                     case .interface: InterfacePage()
                     case .graphics: GraphicsPage()
                     case .jit: JITPage()
@@ -41,7 +42,9 @@ struct SettingsPage: View {
         Form {
             if !Phone3DController.available { DeviceStatusSection() }   // else the picker panel shows it
 
-            DeviceOptionsSection()
+            Section {
+                NavigationLink(value: Route.device) { Label(DevicePage.title(m), systemImage: m.deviceSymbol) }
+            }
 
             Section {
                 if InterfacePage.shown {
@@ -86,7 +89,7 @@ struct DeviceStatusSection: View {
             LabeledContent {
                 Text("iOS \(m.osVersion)")
             } label: {
-                Label(m.deviceName, systemImage: m.device.kind == "iPad" ? "ipad" : m.device.kind == "iPod" ? "ipodtouch" : "iphone")
+                Label(m.deviceName, systemImage: m.deviceSymbol)
             }
             if m.phase == .needRootfs {
                 Button { m.buildRootfs() } label: { Label("Restore iOS \(m.osVersion)", systemImage: "arrow.down.circle") }
@@ -202,6 +205,82 @@ extension EmuModel {
 }
 
 // MARK: Device
+
+extension EmuModel {
+    var deviceSymbol: String { device.kind == "iPad" ? "ipad" : device.kind == "iPod" ? "ipodtouch" : "iphone" }
+}
+
+/// Settings > <device> <iOS version> Settings: the picked device's own options (reset, erase, jailbreak, SSH).
+struct DevicePage: View {
+    @EnvironmentObject var m: EmuModel
+    static func title(_ m: EmuModel) -> String { "\(m.deviceName) iOS \(m.osVersion) Settings" }
+
+    var body: some View {
+        Form {
+            DeviceOptionsSection()
+            SSHPortSection()
+        }
+        .formStyle(.grouped)
+        .navigationTitle(Self.title(m))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+/// The host port the guest's port 22 (OpenSSH, from Cydia) is forwarded to. Applies the next time iOS starts.
+struct SSHPortSection: View {
+    @EnvironmentObject var m: EmuModel
+    @State private var text = ""
+    @State private var info = false
+
+    static func about(_ m: EmuModel) -> String {
+        "When OpenSSH is installed, port 22 of \(m.deviceName) is forwarded to this port on \(PlatformInfo.hostName): "
+            + "ssh -p \(m.sshPort) root@<address of \(PlatformInfo.hostName)>. Applies the next time iOS \(m.osVersion) starts."
+    }
+
+    private var field: some View {
+        TextField("\(EmuModel.defaultSSHPort)", text: $text)
+            .multilineTextAlignment(.trailing)
+            .frame(maxWidth: 90)
+            #if os(iOS)
+            .keyboardType(.numberPad)
+            #endif
+            .onAppear { text = String(m.sshPort) }
+            .onChange(of: text) { _, t in
+                let digits = t.filter(\.isNumber)
+                if digits != t { text = digits; return }
+                if let v = Int(digits), (1...65535).contains(v) { m.sshPort = v }
+            }
+            .onSubmit { text = String(m.sshPort) }
+    }
+
+    var body: some View {
+        Section {
+#if os(macOS)
+            LabeledContent {
+                field
+            } label: {
+                Text("SSH Port")
+                Text(Self.about(m))
+            }
+#else
+            HStack {
+                Label("SSH Port", systemImage: "terminal")
+                Button { info = true } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.borderless)
+                Spacer()
+                field
+            }
+#endif
+        }
+        .alert("SSH Port", isPresented: $info) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(Self.about(m))
+        }
+    }
+}
 
 /// Erase and Jailbreak, one section. Jailbreak: Cydia (iOS 6 bootstrap) unpacked into iOS's data; no kernel to patch.
 struct DeviceOptionsSection: View {
