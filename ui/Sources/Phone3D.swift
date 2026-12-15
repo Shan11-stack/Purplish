@@ -973,6 +973,7 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
     // absolute: a slow average of gravity is the rest pose, so the phone always settles square-on however it is held,
     // and only a turn of the hand moves it. Off with Reduce Motion, and outside the picker.
     private var motion: CMMotionManager?
+    private static let tiltSensor = CMMotionManager().isDeviceMotionAvailable
     private var gFast = SIMD3<Double>(0, 0, 0), gSlow = SIMD3<Double>(0, 0, 0)
     private var gSeen = false
     private var motionOn = false                 // render thread reads it (no lock: a stale frame is harmless)
@@ -1039,6 +1040,13 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
 
     private func startIdle() {
         idle.removeAllActions()
+#if os(iOS)
+        // The host's tilt moves the picker instead (motionTilt): no sway of its own. Reduce Motion: none either.
+        if Self.tiltSensor || UIAccessibility.isReduceMotionEnabled {
+            idle.runAction(.rotateTo(x: 0, y: 0, z: 0, duration: 0.6, usesShortestUnitArc: true))
+            return
+        }
+#endif
         let a = SCNAction.rotateTo(x: 0, y: 0.28, z: 0, duration: 3.5, usesShortestUnitArc: true); a.timingMode = .easeInEaseOut
         let b = SCNAction.rotateTo(x: 0, y: -0.28, z: 0, duration: 3.5, usesShortestUnitArc: true); b.timingMode = .easeInEaseOut
         idle.runAction(.sequence([.wait(duration: 1.2), .repeatForever(.sequence([a, b]))]))
