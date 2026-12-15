@@ -4,7 +4,7 @@
 //               newest picture into the guest's planes. out {status (0 = written), frame number}.
 //   sel 2 stop
 //   sel 3 log   in: text from the plugin (unhandled properties).
-//   sel 4 board out {5 = iPhone 5, else 4}: which cameras to describe.
+//   sel 4 board out {5 = iPhone 5, 41 = iPhone 4S, 78 = iPod touch 5G, else 4}: which cameras to describe.
 #include "media/camera.h"
 
 #include "gfx/gfx.h"
@@ -67,7 +67,7 @@ struct CameraClient : UserClient {
         if (sel == 2) { stop(); return kIOReturnSuccess; }
         if (sel == 4 && o && outMax >= 4) {
             const std::string id = profile::dev().id;   // board for the guest's format table (purplishcam.c)
-            o[0] = id == "n41ap" ? 5 : id == "n94ap" ? 41 : 4;
+            o[0] = id == "n41ap" ? 5 : id == "n94ap" ? 41 : id == "n78ap" ? 78 : 4;
             *soutSize = 4;
             return kIOReturnSuccess;
         }

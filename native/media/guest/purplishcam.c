@@ -176,6 +176,8 @@ static const Fmt kFront5[] = {{1280, 960, 30}, {1280, 720, 30}, {960, 540, 30}, 
 // iPhone 4S (MediaToolbox N94/AVCaptureSession.plist; 720p60 left out as on the iPhone 5).
 static const Fmt kBack4S[] = {{3264, 2448, 20}, {2592, 1936, 20}, {2048, 1536, 20}, {1920, 1080, 30}, {1280, 720, 30}, {960, 540, 30}, {640, 480, 30}, {480, 360, 30}};
 static const Fmt kFront4S[] = {{640, 480, 30}, {480, 360, 30}, {352, 288, 30}, {320, 240, 30}};
+// iPod touch 5G (MediaToolbox N78/AVCaptureSession.plist): 5 MP back, the iPhone 5's front camera.
+static const Fmt kBackIpod5[] = {{2592, 1936, 24}, {1920, 1080, 30}, {1280, 720, 30}, {960, 540, 30}, {640, 480, 30}, {480, 360, 30}};
 #define COUNT(a) (int)(sizeof(a) / sizeof *(a))
 
 typedef struct {
@@ -183,6 +185,7 @@ typedef struct {
     int front;
     const Fmt* fmts;
     int nfmt, fmt, fps;
+    i32 sensor;   // SensorID in the board's CameraSetup.plist
     u32 conn;
     CFTypeRef queue, stillQueue;
     CFTypeRef pool;
@@ -369,9 +372,8 @@ static CFTypeRef supported_properties(void) {
     return d;
 }
 
-static CFTypeRef module_info(int front, int iphone5) {
+static CFTypeRef module_info(i32 id) {
     const void* k[2] = {konst(F.mt, "kFigCapturePropertyValue_SensorID"), konst(F.mt, "kFigCapturePropertyValue_ModuleIntegratorInfo")};
-    i32 id = iphone5 ? (front ? 0x9760 : 0x0149) : (front ? 0x7738 : 0x5651);   // the sensors in CameraSetup.plist
     const void* v[2] = {num(id), num(0)};
     CFTypeRef d = dict(k, v, 2);
     F.CFRelease(v[0]);
@@ -402,7 +404,7 @@ static OSStatus stream_copy(CFTypeRef base, CFTypeRef key, CFTypeRef alloc, CFTy
     else if (is(key, "kFigCaptureStreamProperty_MaximumFrameRate")) *out = num(s->fps);
     else if (is(key, "kFigCaptureStreamProperty_MinimumFrameRate")) *out = num(s->fps);
     else if (is(key, "kFigCaptureProperty_SupportedPropertiesDictionary")) *out = supported_properties();
-    else if (is(key, "kFigCaptureStreamProperty_ModuleInfo")) *out = module_info(s->front, s->fmts == kBack5 || s->fmts == kFront5);
+    else if (is(key, "kFigCaptureStreamProperty_ModuleInfo")) *out = module_info(s->sensor);
     else if (named(key, "ColorPrimaries")) *out = F.CFRetain(konst(F.cv, "kCVImageBufferColorPrimaries_ITU_R_709_2"));
     else if (named(key, "TransferFunction")) *out = F.CFRetain(konst(F.cv, "kCVImageBufferTransferFunction_ITU_R_709_2"));
     else if (named(key, "YCbCrMatrix")) *out = F.CFRetain(konst(F.cv, "kCVImageBufferYCbCrMatrix_ITU_R_601_4"));
@@ -491,18 +493,26 @@ static CFTypeRef make_stream(CFTypeRef alloc, int front, u32 conn) {
     memset(s, 0, sizeof *s);
     s->self = obj;
     s->front = front;
-    u32 in = 0, board = 0;   // 5 = iPhone 5, 41 = iPhone 4S (iPhone4,1), else iPhone 4
+    u32 in = 0, board = 0;   // 5 = iPhone 5, 41 = iPhone 4S (iPhone4,1), 78 = iPod touch 5G, else iPhone 4
     size_t boardSize = sizeof board;
     if (F.IOConnectCallStructMethod(conn, 4, &in, sizeof in, &board, &boardSize)) board = 4;
+    // Sensor IDs as in each board's CameraSetup.plist (the 4S keeps the iPhone 4's, as before).
     if (board == 5) {
         s->fmts = front ? kFront5 : kBack5;
         s->nfmt = front ? COUNT(kFront5) : COUNT(kBack5);
+        s->sensor = front ? 0x9760 : 0x0149;
+    } else if (board == 78) {
+        s->fmts = front ? kFront5 : kBackIpod5;
+        s->nfmt = front ? COUNT(kFront5) : COUNT(kBackIpod5);
+        s->sensor = front ? 0x9760 : 0x5690;
     } else if (board == 41) {
         s->fmts = front ? kFront4S : kBack4S;
         s->nfmt = front ? COUNT(kFront4S) : COUNT(kBack4S);
+        s->sensor = front ? 0x7738 : 0x5651;
     } else {
         s->fmts = front ? kFront : kBack;
         s->nfmt = front ? COUNT(kFront) : COUNT(kBack);
+        s->sensor = front ? 0x7738 : 0x5651;
     }
     s->fps = 30;
     s->conn = conn;
