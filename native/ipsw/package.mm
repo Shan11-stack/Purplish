@@ -278,6 +278,14 @@ static const Firmware kFirmware[] = {
      "iPod2,1_2.2.1_5H11a_Restore.ipsw", 291140244ull,
      "2611c9f73504344fb22c93791659ec92e65f914025c5814d708b2023ab67229d89c39791",
      "bfc1b2d5b61d2162c43fa614eca8a744", "61a00d92a1d95f8794c6c6b92c8f9ac3"},
+    // iOS 3.1.3 on the iPod touch 2nd generation (iPod2,1, n72ap), bring-up. Keys "SUNorthstarTwo_7E18_(iPod2,1)" from the
+    // iPhone Wiki (RootFS 018-6481-015.dmg; DeviceTree.n72ap.img3). Apple's 3.1.x iPod update was paid and is not on
+    // api.ipsw.me; the IPSW is the archive.org copy (item ipod-touch-2g-ipsw), SHA-1 5f4f5c01eda2f811f73167e7d1f82dbeed82367b.
+    {"ios3.1.3", "iPod2,1", "3.1.3", "7E18", "n72ap",
+     "https://archive.org/download/ipod-touch-2g-ipsw/iPod2,1_3.1.3_7E18_Restore.ipsw",
+     "iPod2,1_3.1.3_7E18_Restore.ipsw", 263275211ull,
+     "2360d83b606481a5ca080fe7a6fc64f8d5a5556413dfcf3e1277fe564734ee0b188798b8",
+     "f6bc717e5d5963fe15a7072ef9f914a5", "6efb1ebfa5b73ab29ec5e070c78f1aad"},
 };
 
 // "<os>" = the OS's first row (iPhone 4); "<os>:<board>" = that board's row.

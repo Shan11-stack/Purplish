@@ -438,7 +438,7 @@ Ret sys_access(Kernel& k, const uint32_t* a) {
     // RenderMBX2D::fill_opaque, abort in add_swap_token). The guest GL override grants ES 2.0 only where
     // OpenGLES.framework/GLEngine.bundle exists (the SGX boards), so here it exists for SpringBoard alone, the
     // process that hosts the 3.x window server; apps still see the 3G's ES 1.1.
-    if (!strncmp(profile::os().version, "3.0", 3) && k.gpath(a[0]) == "/System/Library/Frameworks/OpenGLES.framework/GLEngine.bundle" &&
+    if (!strncmp(profile::os().version, "3.", 2) && k.gpath(a[0]) == "/System/Library/Frameworks/OpenGLES.framework/GLEngine.bundle" &&
         k.task().exe.find("/SpringBoard.app/SpringBoard") != std::string::npos)
         return Ret::ok(0);
     // X_OK from the mode bits: the iOS app sandbox answers access(X_OK) with EPERM, and
