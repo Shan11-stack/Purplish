@@ -619,8 +619,27 @@ int main(void) {
             usleep(1500000);
             notify_post("com.apple.mobile.application_installed");
             // SpringBoard reads its icon list at start: respring so the new Cydia icon shows (launchd restarts it).
+            // SBDontLockAfterCrash (SpringBoard's own preference) for this one restart: it comes back to the Home
+            // screen with Cydia on it, not to the lock screen. Cleared once the new SpringBoard is up.
+            void (*pset)(CFStringRef, CFTypeRef, CFStringRef, CFStringRef, CFStringRef) = dlsym(cf, "CFPreferencesSetValue");
+            unsigned char (*psync)(CFStringRef, CFStringRef, CFStringRef) = dlsym(cf, "CFPreferencesSynchronize");
+            const CFStringRef* anyhost = dlsym(cf, "kCFPreferencesAnyHost");
+            const CFTypeRef* yes = dlsym(cf, "kCFBooleanTrue");
+            CFStringRef key = mkstr(0, "SBDontLockAfterCrash", 0x08000100), app = mkstr(0, "com.apple.springboard", 0x08000100);
+            CFStringRef user = mkstr(0, "mobile", 0x08000100);
+            int prefs = pset && psync && anyhost && yes;
+            if (prefs) { pset(key, *yes, app, user, *anyhost); psync(app, user, *anyhost); }
             int sp = proc_pid("SpringBoard");
             if (sp > 0) kill(sp, 15);
+            if (prefs) {
+                for (int k = 0; k < 120; k++) {   // up to 60 s for the new SpringBoard, then a few seconds to start
+                    int np = proc_pid("SpringBoard");
+                    if (np > 0 && np != sp) { usleep(8000000); break; }
+                    usleep(500000);
+                }
+                pset(key, 0, app, user, *anyhost);
+                psync(app, user, *anyhost);
+            }
         }
         DIR* in = opendir(DIRP "/inbox");
         if (in) {

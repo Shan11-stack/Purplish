@@ -728,18 +728,21 @@ static void jailbreak_overlay_now(void) {
 
 // The guest asked for something (kern/bsd_file.cpp /dev/purplish/jbme): Safari on iOS 4.x met JailbreakMe 3.0's payload
 // PDF (jbme.c never lets WebKit parse it). What the 2011 exploit left behind is installed now, with iOS running: the
-// iOS 4 Cydia bootstrap in the overlay, then a marker for appinstalld, which runs Cydia's boot job (the Home icon).
+// Cydia bootstrap in the overlay, then a marker for appinstalld, which runs Cydia's boot job (the Home icon).
 extern "C" int ios_user_guest_event(const char* name) {
     if (strcmp(name, "jbme") != 0 || g_boot_ov.empty()) return -1;
     std::lock_guard<std::mutex> elk(g_erase_mu);
-    std::string dst = g_base + "/cydia-bootstrap-ios4.txz", err;
+    // Legacy-iOS-Kit's iOS 4 jailbreak: freeze (Cydia 1.1.30, the same bootstrap as Settings > Jailbreak) plus its
+    // iOS 3-5 extra, cydiasubstrate.tar (Substrate fix debs that Cydia's first boot job installs).
+    std::string dst = bootstrap_path(), sub = dst.substr(0, dst.rfind('/')) + "/cydiasubstrate.tar", err;
     if (!ipsw::overlay_jailbroken(g_boot_ov)) {
-        if (!ipsw::fetch_bootstrap(ipsw::cydia_bootstrap_ios4(), env_or("PURPLISH_BOOTSTRAP_IOS4", ""), dst, nullptr, &err)) {
+        if (!ipsw::fetch_bootstrap(ipsw::cydia_bootstrap_ios6(), env_or("PURPLISH_BOOTSTRAP", ""), dst, nullptr, &err) ||
+            !ipsw::fetch_bootstrap(ipsw::cydia_substrate_ios345(), "", sub, nullptr, &err)) {
             LOG("JailbreakMe: %s", err.c_str());
             return -1;
         }
         ipsw::JailbreakOptions o;
-        o.tarball = dst; o.rootfs = g_boot_pkg + "/rootfs"; o.overlay = g_boot_ov;
+        o.tarball = dst; o.extra_tars = {sub}; o.rootfs = g_boot_pkg + "/rootfs"; o.overlay = g_boot_ov;
         auto r = ipsw::install_bootstrap(o);
         if (!r.ok) { LOG("JailbreakMe: %s", r.error.c_str()); return -1; }
         LOG("JailbreakMe: Cydia installed, %llu files", (unsigned long long)r.files);
