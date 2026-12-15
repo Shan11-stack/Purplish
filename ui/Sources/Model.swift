@@ -428,7 +428,7 @@ final class EmuModel: ObservableObject {
                                    FirmwareDef(os: "3.0", profile: "ios3.0:n82ap", beta: true)]),
         // iPod touch 2nd generation (iPod2,1, 2008): iOS 3.1.3 and 2.2.1 (bring-up). Own model (3d/ipodtouch2g, built from scratch), 320x480.
         DeviceDef(id: "n72ap", name: "iPod touch 2G", os: "3.1.3", model: "ipodtouch2g", profile: "ios3.1.3:n72ap", spec: .ipodtouch2g,
-                  beta: true, extraFirmwares: [FirmwareDef(os: "2.2.1", profile: "ios2.2.1:n72ap", beta: true)]),
+                  extraFirmwares: [FirmwareDef(os: "2.2.1", profile: "ios2.2.1:n72ap", beta: true)], beta: true),
         // iPhone 3GS: iOS 3.0, 3.1.3, 4.3.5, 5.1.1, 6.1.3 and 6.1.6 (bring-up).
         DeviceDef(id: "n88ap", name: "iPhone 3GS", os: "3.1.3", model: "iphone3gs", profile: "ios3.1.3:n88ap", spec: .iphone3gs,
                   extraFirmwares: [FirmwareDef(os: "3.0", profile: "ios3.0:n88ap", beta: true),
