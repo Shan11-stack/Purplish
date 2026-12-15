@@ -404,14 +404,6 @@ final class EmuModel: ObservableObject {
                                    FirmwareDef(os: "7.1.2", profile: "ios7.1.2:n41ap", beta: true)],
                   colors: [DeviceColor(name: "Black & Slate", model: "iphone5_slate", swatch: 0x3a3f45, front: 0x0a0a0a),
                            DeviceColor(name: "White & Silver", model: "iphone5_white", swatch: 0xd6d8d9, front: 0xf4f4f5)]),
-        // iPhone 5s: iOS 7.1.2 and 7.0.1 (A7 / arm64 bring-up). Own models (3d/iphone5s_*, from 3d/iphone5-5s/iphone5s.blend),
-        // same sizes as the 5.
-        DeviceDef(id: "n51ap", name: "iPhone 5s", os: "7.1.2", model: "iphone5s_spacegray", profile: "ios7.1.2:n51ap", spec: .iphone5,
-                  extraFirmwares: [FirmwareDef(os: "7.0.1", profile: "ios7.0.1:n51ap", beta: true),
-                                   FirmwareDef(os: "8.0", profile: "ios8.0:n51ap", beta: true)], beta: true,
-                  colors: [DeviceColor(name: "Space Gray", model: "iphone5s_spacegray", swatch: 0x86878b, front: 0x0a0a0a),
-                           DeviceColor(name: "Silver", model: "iphone5s_silver", swatch: 0xd8d9d8, front: 0xf4f4f5),
-                           DeviceColor(name: "Gold", model: "iphone5s_gold", swatch: 0xdcc6aa, front: 0xf4f4f5)]),
         // iPod touch 5th generation (iPod5,1): iOS 6.1.3 (bring-up). Six colourways (3d/ipodtouch5g_*; built by
         // 3d/3d-gather/ipod-touch-5g-a1421/model/build.py).
         DeviceDef(id: "n78ap", name: "iPod touch 5G", os: "6.1.3", model: "ipodtouch5g_slate", profile: "ios6.1.3:n78ap",
@@ -422,6 +414,14 @@ final class EmuModel: ObservableObject {
                            DeviceColor(name: "Yellow", model: "ipodtouch5g_yellow", swatch: 0xe6d94a, front: 0xf3f3f1),
                            DeviceColor(name: "Blue", model: "ipodtouch5g_blue", swatch: 0x2b9fd0, front: 0xf3f3f1),
                            DeviceColor(name: "(PRODUCT)RED", model: "ipodtouch5g_red", swatch: 0xd0202a, front: 0xf3f3f1)]),
+        // iPhone 5s: iOS 7.1.2 and 7.0.1 (A7 / arm64 bring-up). Own models (3d/iphone5s_*, from 3d/iphone5-5s/iphone5s.blend),
+        // same sizes as the 5.
+        DeviceDef(id: "n51ap", name: "iPhone 5s", os: "7.1.2", model: "iphone5s_spacegray", profile: "ios7.1.2:n51ap", spec: .iphone5,
+                  extraFirmwares: [FirmwareDef(os: "7.0.1", profile: "ios7.0.1:n51ap", beta: true),
+                                   FirmwareDef(os: "8.0", profile: "ios8.0:n51ap", beta: true)], beta: true,
+                  colors: [DeviceColor(name: "Space Gray", model: "iphone5s_spacegray", swatch: 0x86878b, front: 0x0a0a0a),
+                           DeviceColor(name: "Silver", model: "iphone5s_silver", swatch: 0xd8d9d8, front: 0xf4f4f5),
+                           DeviceColor(name: "Gold", model: "iphone5s_gold", swatch: 0xdcc6aa, front: 0xf4f4f5)]),
         // iPad mini (1st gen, Wi-Fi): iOS 6.1.3 (bring-up). Two colourways (3d/3d-gather/ipad-mini-1-wifi/model/ipadmini1_*.usdz).
         DeviceDef(id: "p105ap", name: "iPad mini", os: "6.1.3", model: "ipadmini1_slate", profile: "ios6.1.3:p105ap", spec: .ipadmini,
                   beta: true,
