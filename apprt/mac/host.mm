@@ -344,7 +344,7 @@ static void set_exec_rule(const std::string& rule, bool on) {
 static void set_app_compat_env(bool on) {
     set_exec_rule("/mobile/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/appcompat.dylib", on);
 }
-// TLS 1.2 for iOS 4.x (apprt/ios/guest/tls/tlsshim.c), as on the iPhone (apprt/ios/main.mm seed_tls_shim).
+// TLS 1.3/1.2 for iOS 4.x (apprt/ios/guest/tls/tlsshim.c), as on the iPhone (apprt/ios/main.mm seed_tls_shim).
 static const char* const kTlsShimRule = "/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/tlsshim.dylib";
 static void seed_tls_shim(const std::string& ov) {
     NSString* dylib = [NSBundle.mainBundle pathForResource:@"tlsshim" ofType:@"guest"];

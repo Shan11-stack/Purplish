@@ -56,7 +56,7 @@ endif()
 set(GUEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/guest")
 set(GUEST_OUT "${CMAKE_CURRENT_BINARY_DIR}/guest")
 find_program(LDID ldid)
-# tlsshim.dylib (TLS 1.2 for iOS 4) only with the mbedtls checkout (tools/fetch-external-sources.sh).
+# tlsshim.dylib (TLS 1.3/1.2 for iOS 4) only with the mbedtls checkout (tools/fetch-external-sources.sh).
 set(TLS_OUT "")
 set(TLS_WRAP "")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../external-sources/mbedtls/library/ssl_tls.c")

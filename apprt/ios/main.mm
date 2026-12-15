@@ -618,7 +618,7 @@ static void set_exec_rule(const std::string& rule, bool on) {
 static void set_app_compat_env(bool on) {
     set_exec_rule("/mobile/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/appcompat.dylib", on);
 }
-// TLS 1.2 for iOS 4.x (apprt/ios/guest/tls/tlsshim.c): its SecureTransport stops at TLS 1.0, which most HTTPS servers
+// TLS 1.3/1.2 for iOS 4.x (apprt/ios/guest/tls/tlsshim.c): its SecureTransport stops at TLS 1.0, which most HTTPS servers
 // refuse. tlsshim.dylib, inserted into every app (system and user: "/Applications/" matches both), runs CFNetwork's
 // TLS on mbedTLS with today's root list. Seeded every boot; the rule is set or cleared every boot like appcompat's.
 static const char* const kTlsShimRule = "/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/tlsshim.dylib";

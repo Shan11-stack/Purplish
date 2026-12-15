@@ -1,5 +1,6 @@
-// mbedTLS 3.6 config for tlsshim.dylib (apprt/ios/guest/tls): a TLS 1.2 client for old iOS guests, no server side,
-// no stdio, no platform entropy (tlsshim.c adds /dev/urandom itself).
+// mbedTLS 3.6 config for tlsshim.dylib (apprt/ios/guest/tls): a TLS 1.3 / 1.2 client for old iOS guests, no server
+// side, no stdio, no platform entropy: tlsshim.c's mbedtls_hardware_poll reads /dev/urandom (ENTROPY_HARDWARE_ALT,
+// so PSA's own entropy context gets it too).
 #ifndef PURPLISH_MBEDTLS_CONFIG_H
 #define PURPLISH_MBEDTLS_CONFIG_H
 
@@ -10,6 +11,7 @@
 #define MBEDTLS_PLATFORM_MS_TIME_ALT   // tlsshim.c: gettimeofday (iOS 4 has no clock_gettime)
 #define MBEDTLS_ERROR_C
 #define MBEDTLS_NO_PLATFORM_ENTROPY
+#define MBEDTLS_ENTROPY_HARDWARE_ALT
 #define MBEDTLS_THREADING_C
 #define MBEDTLS_THREADING_PTHREAD
 
@@ -17,6 +19,10 @@
 #define MBEDTLS_SSL_TLS_C
 #define MBEDTLS_SSL_CLI_C
 #define MBEDTLS_SSL_PROTO_TLS1_2
+#define MBEDTLS_SSL_PROTO_TLS1_3
+#define MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_EPHEMERAL_ENABLED
+#define MBEDTLS_SSL_TLS1_3_COMPATIBILITY_MODE
+#define MBEDTLS_PSA_CRYPTO_C   // TLS 1.3 runs on PSA crypto
 #define MBEDTLS_SSL_SERVER_NAME_INDICATION
 #define MBEDTLS_SSL_EXTENDED_MASTER_SECRET
 #define MBEDTLS_SSL_ENCRYPT_THEN_MAC
@@ -55,6 +61,7 @@
 #define MBEDTLS_OID_C
 #define MBEDTLS_X509_USE_C
 #define MBEDTLS_X509_CRT_PARSE_C
+#define MBEDTLS_X509_RSASSA_PSS_SUPPORT   // also puts rsa_pss_rsae_* in signature_algorithms: TLS 1.3 needs it for RSA certs
 
 // Symmetric, hashes, RNG
 #define MBEDTLS_CIPHER_C
@@ -67,6 +74,7 @@
 #define MBEDTLS_CHACHAPOLY_C
 #define MBEDTLS_CIPHER_MODE_CBC
 #define MBEDTLS_MD_C
+#define MBEDTLS_HKDF_C
 #define MBEDTLS_MD5_C
 #define MBEDTLS_SHA1_C
 #define MBEDTLS_SHA224_C

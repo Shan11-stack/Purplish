@@ -1,4 +1,4 @@
-// tlsshim.dylib: TLS 1.2 for old iOS guests (iOS 4.x: SecureTransport stops at TLS 1.0, which most servers now refuse).
+// tlsshim.dylib: TLS 1.3 / 1.2 for old iOS guests (iOS 4.x: SecureTransport stops at TLS 1.0, which most servers now refuse).
 // Inserted into apps (DYLD_INSERT_LIBRARIES via IOSUSER_EXEC_ENV). Its constructor rebinds CFNetwork's lazy/non-lazy
 // pointers to Security's SSL* functions (and SecTrustEvaluate) to the ones below, which run mbedTLS over CFNetwork's
 // own I/O callbacks. Only CFNetwork is rebound: lockdown, AFC, EAP and PrintKit keep Apple's SecureTransport.
@@ -23,6 +23,7 @@
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/error.h"
 #include "mbedtls/net_sockets.h"   // MBEDTLS_ERR_NET_* codes only
+#include "psa/crypto.h"
 
 typedef struct RootCa RootCa;
 #include "roots.inc"   // kRootCAs[] (make_truststore.py, built by build.sh)
@@ -103,7 +104,8 @@ static mbedtls_x509_crt g_roots;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static int g_ready;
 
-static int urandom_source(void* d, unsigned char* out, size_t len, size_t* olen) {
+// The only entropy source (MBEDTLS_ENTROPY_HARDWARE_ALT): every mbedtls_entropy_context gets it, PSA's own included.
+int mbedtls_hardware_poll(void* d, unsigned char* out, size_t len, size_t* olen) {
     (void)d;
     int fd = open("/dev/urandom", O_RDONLY);
     if (fd < 0) return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
@@ -119,8 +121,12 @@ static int urandom_source(void* d, unsigned char* out, size_t len, size_t* olen)
 }
 
 static void global_init(void) {
+    psa_status_t ps = psa_crypto_init();   // TLS 1.3 key schedule, HKDF, key shares
+    if (ps != PSA_SUCCESS) {
+        tlog("tlsshim: psa_crypto_init failed (%d)", (int)ps);
+        return;
+    }
     mbedtls_entropy_init(&g_entropy);
-    mbedtls_entropy_add_source(&g_entropy, urandom_source, NULL, 32, MBEDTLS_ENTROPY_SOURCE_STRONG);
     mbedtls_ctr_drbg_init(&g_drbg);
     static const unsigned char pers[] = "purplish-tlsshim";
     if (mbedtls_ctr_drbg_seed(&g_drbg, mbedtls_entropy_func, &g_entropy, pers, sizeof pers - 1) != 0) {
@@ -150,6 +156,7 @@ struct TlsCtx {
     Boolean verify, any_root, exp_certs, exp_roots, break_auth;
     int state;
     int auth_reported;
+    mbedtls_ms_time_t t_start;   // first SSLHandshake call (trace)
     int trust_ok;         // mbedTLS accepted the chain and hostname
     int pend_write;       // bytes of a record mbedTLS still has to flush (same length must be passed again)
     OSStatus io_err;      // last non-would-block status from the I/O callbacks
@@ -242,7 +249,7 @@ static OSStatus my_SSLGetPeerDomainName(SSLContextRef c, char* name, size_t* len
     *len = c->hostlen;
     return noErr;
 }
-// Protocol limits from the caller are ignored: mbedTLS negotiates TLS 1.2. Reported as TLS 1.0 (the newest the
+// Protocol limits from the caller are ignored: mbedTLS negotiates TLS 1.3 or 1.2. Reported as TLS 1.0 (the newest the
 // iOS 4 callers know).
 static OSStatus my_SSLSetProtocolVersionEnabled(SSLContextRef c, int p, Boolean on) {
     (void)p; (void)on;
@@ -366,7 +373,10 @@ static OSStatus my_SSLHandshake(SSLContextRef c) {
         if (setup(c) != 0) { c->state = kSSLAborted; return errSSLInternal; }
         c->state = kSSLHandshake;
     }
-    int ret = mbedtls_ssl_handshake(&c->ssl);
+    if (!c->t_start) c->t_start = mbedtls_ms_time();
+    int ret;
+    do ret = mbedtls_ssl_handshake(&c->ssl);
+    while (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET);
     if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) return errSSLWouldBlock;
     if (ret != 0) return fail(c, ret, errSSLNegotiation);
 
@@ -377,8 +387,8 @@ static OSStatus my_SSLHandshake(SSLContextRef c) {
     if (c->exp_certs || c->exp_roots) ignore |= MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE;
     c->state = kSSLConnected;
     if (g_trace) {
-        tlog("tlsshim: %s: %s %s, verify flags 0x%x", c->host, mbedtls_ssl_get_version(&c->ssl),
-             mbedtls_ssl_get_ciphersuite(&c->ssl), (unsigned)flags);
+        tlog("tlsshim: %s: %s %s, verify flags 0x%x, handshake %ld ms", c->host, mbedtls_ssl_get_version(&c->ssl),
+             mbedtls_ssl_get_ciphersuite(&c->ssl), (unsigned)flags, (long)(mbedtls_ms_time() - c->t_start));
     }
     if (c->break_auth) { c->auth_reported = 1; return errSSLServerAuthCompleted; }
     if (c->verify && (flags & ~ignore)) { c->state = kSSLAborted; return errSSLXCertChainInvalid; }
@@ -393,6 +403,7 @@ static OSStatus my_SSLRead(SSLContextRef c, void* data, size_t len, size_t* proc
     while (*processed < len) {
         int r = mbedtls_ssl_read(&c->ssl, (unsigned char*)data + *processed, len - *processed);
         if (r > 0) { *processed += (size_t)r; continue; }
+        if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;   // TLS 1.3 post-handshake message
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return errSSLWouldBlock;
         if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) { c->state = kSSLClosed; return errSSLClosedGraceful; }
         if (c->io_err == errSSLClosedGraceful || c->io_err == errSSLClosedNoNotify) {

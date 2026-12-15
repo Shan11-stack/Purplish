@@ -6,7 +6,7 @@
 #   StikJIT   github.com/olliemunday/StikJIT, branch purplish (StikDebug/StikJIT a9ccad9 + a fix, MPL-2.0): the iPhone
 #             app's built-in JIT helper (optional)
 #   speex     github.com/xiph/speex Speex-1.2.1 (BSD): Siri stand-in's decoder (optional)
-#   mbedtls   github.com/Mbed-TLS/mbedtls v3.6.8 (Apache-2.0): TLS 1.2 for iOS 4 guests (apprt/ios/guest/tls)
+#   mbedtls   github.com/Mbed-TLS/mbedtls v3.6.8 (Apache-2.0): TLS 1.3/1.2 for iOS 4 guests (apprt/ios/guest/tls)
 #
 # Safe to re-run. external-sources/ also holds reference-only trees (xnu, libdispatch, libpthread) that no build reads.
 set -e

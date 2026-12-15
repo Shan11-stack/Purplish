@@ -133,7 +133,7 @@ line:
 - Licence: Apache-2.0 OR GPL-2.0-or-later; used here under Apache-2.0
   (`external-sources/mbedtls/LICENSE`)
 - Compiled into the guest `tlsshim.dylib` (`apprt/ios/guest/tls/`), which gives
-  iOS 4 apps TLS 1.2.
+  iOS 4 apps TLS 1.3 and 1.2.
 
 > Copyright The Mbed TLS Contributors
 

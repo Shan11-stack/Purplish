@@ -25,7 +25,7 @@ rm -r "$o6"
 # appcompat.dylib: per-app fixes, inserted into user apps (see appcompat.c)
 xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -mno-thumb -O1 -w -dynamiclib \
   -install_name /usr/lib/purplish/appcompat.dylib "$here/appcompat.c" -L"$here" -lSystem -lobjc -o "$out/appcompat.dylib"
-# tlsshim.dylib: TLS 1.2 for iOS 4.x guests (see tls/tlsshim.c): mbedTLS (external-sources/mbedtls) + the root list.
+# tlsshim.dylib: TLS 1.3/1.2 for iOS 4.x guests (see tls/tlsshim.c): mbedTLS (external-sources/mbedtls) + the root list.
 # Compiled against the SDK's C headers (types only), linked against the stub libSystem like the others. Skipped, with
 # a warning, without the mbedtls checkout (tools/fetch-external-sources.sh): the other helpers do not need it.
 root=$(cd "$here/../../.." && pwd)
