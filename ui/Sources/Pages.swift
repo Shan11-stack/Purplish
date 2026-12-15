@@ -246,7 +246,7 @@ struct SSHPortRow: View {
             .keyboardType(.numberPad)
             #endif
             .onAppear { text = String(m.sshPort) }
-            .onChange(of: text) { _, t in
+            .onChange(of: text) { t in   // 1-arg form: iOS 16
                 let digits = t.filter(\.isNumber)
                 if digits != t { text = digits; return }
                 if let v = Int(digits), (1...65535).contains(v) { m.sshPort = v }
