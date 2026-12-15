@@ -9,6 +9,7 @@ import AppKit
 #else
 import UIKit
 import ARKit
+import CoreMotion
 #endif
 
 // The 3D stage: the device as a 3D model (3d/<model>/<model>.usdz, exported from 3d/<model>/<model>.blend) for the startup picker and
@@ -917,6 +918,9 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             case .real, .restore: stopIdle(); straighten(0.7)
             case .free: stopIdle()
             }
+#if os(iOS)
+            motionTilt(newMode == .picker)
+#endif
         }
         mode = newMode; target = t; size = s
         bodyUnits = PhoneSpec.current.bodyUnits
@@ -963,6 +967,75 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         let y = (size.height / 2 - target.midY) / ppu * zoomF - PhoneSpec.current.bodyMidY
         return SCNVector3(x, y, -d)
     }
+
+#if os(iOS)
+    // Picker on iOS: the device row leans with the host's own tilt (tiltN, about the body's centre). Relative, not
+    // absolute: a slow average of gravity is the rest pose, so the phone always settles square-on however it is held,
+    // and only a turn of the hand moves it. Off with Reduce Motion, and outside the picker.
+    private var motion: CMMotionManager?
+    private var gFast = SIMD3<Double>(0, 0, 0), gSlow = SIMD3<Double>(0, 0, 0)
+    private var gSeen = false
+    private var motionOn = false                 // render thread reads it (no lock: a stale frame is harmless)
+    private var motionT: TimeInterval = 0
+    private var uiOrient = UIInterfaceOrientation.portrait
+
+    private func motionTilt(_ on: Bool) {
+        let want = on && !UIAccessibility.isReduceMotionEnabled
+        lock.lock(); defer { lock.unlock() }
+        if want {
+            uiOrient = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.interfaceOrientation }.first ?? .portrait
+            if motion == nil {
+                let m = CMMotionManager()
+                guard m.isDeviceMotionAvailable else { return }
+                m.deviceMotionUpdateInterval = 1.0 / 60
+                m.startDeviceMotionUpdates()
+                motion = m
+                gSeen = false
+            }
+            motionOn = true
+        } else {
+            motionOn = false
+            motion?.stopDeviceMotionUpdates()
+            motion = nil
+        }
+    }
+
+    /// Render thread, every frame: eases tiltN toward the hand's lean (or back to square when off).
+    private func motionFrame(_ time: TimeInterval) {
+        let dt = motionT > 0 ? min(0.1, max(0, time - motionT)) : 1.0 / 60
+        motionT = time
+        var tx = 0.0, ty = 0.0
+        lock.lock(); let m = motionOn ? motion : nil; let uiOrient = self.uiOrient; lock.unlock()
+        if let g = m?.deviceMotion?.gravity {
+            // Gravity in screen axes (x right, y up), whatever way the UI is turned.
+            var v = SIMD3<Double>(g.x, g.y, g.z)
+            switch uiOrient {
+            case .landscapeLeft: v = SIMD3(-g.y, g.x, g.z)
+            case .landscapeRight: v = SIMD3(g.y, -g.x, g.z)
+            case .portraitUpsideDown: v = SIMD3(-g.x, -g.y, g.z)
+            default: break
+            }
+            if !gSeen { gFast = v; gSlow = v; gSeen = true }
+            gFast += (v - gFast) * min(1, dt / 0.08)   // smooth hand jitter
+            gSlow += (v - gSlow) * min(1, dt / 2.5)    // rest pose drifts to how it is held
+            // The model holds its pose in the room while the screen turns: right edge of the host goes down/away
+            // (g.x up) -> the model's right side comes forward; top tips away (g.y up, g.z down) -> its top comes forward.
+            let d = gFast - gSlow
+            let k = 0.8, lim = 0.35
+            ty = max(-lim, min(lim, -d.x * k))
+            tx = max(-lim, min(lim, (d.y - d.z) * 0.5 * k))
+        }
+        let cur = tiltN.eulerAngles
+        let a = min(1, dt / 0.12)
+        let nx = Double(cur.x) + (tx - Double(cur.x)) * a
+        let ny = Double(cur.y) + (ty - Double(cur.y)) * a
+        if abs(nx - Double(cur.x)) < 1e-5 && abs(ny - Double(cur.y)) < 1e-5 && tx == 0 && ty == 0 {
+            if cur.x != 0 || cur.y != 0, abs(Double(cur.x)) < 1e-4, abs(Double(cur.y)) < 1e-4 { tiltN.eulerAngles = SCNVector3Zero }
+            return
+        }
+        tiltN.eulerAngles = SCNVector3(Float(nx), Float(ny), 0)
+    }
+#endif
 
     private func startIdle() {
         idle.removeAllActions()
@@ -1371,6 +1444,9 @@ _surface.diffuse = float4(saturate(c * mix(float3(1.0), m, ks) * mix(1.0, mv, kr
 
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
         carouselFX()
+#if os(iOS)
+        if !ar { motionFrame(time) }
+#endif
         lock.lock()
         let go = introFrames == 1
         if introFrames > 0 { introFrames -= 1 }
