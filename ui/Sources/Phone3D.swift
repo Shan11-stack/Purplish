@@ -612,6 +612,25 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         place.position = SCNVector3(0, 0, -12)
         drop.position = SCNVector3(0, 9, 0)          // out of sight until the drop-in
         lights()
+        NotificationCenter.default.addObserver(self, selector: #selector(lcdChanged), name: Phone3DController.lcdSimChanged, object: nil)
+    }
+
+    /// Settings > Graphics > LCD Simulation (UserDefaults "lcdSim", on by default; PURPLISH_3D_LCD=0 in purplish.env
+    /// turns it off while the setting was never touched). Off: the screen texture drawn plain, no pixel simulation.
+    static let lcdSimChanged = Notification.Name("PurplishLCDSimChanged")
+    static var lcdSim: Bool {
+        if UserDefaults.standard.object(forKey: "lcdSim") == nil { return ProcessInfo.processInfo.environment["PURPLISH_3D_LCD"] != "0" }
+        return UserDefaults.standard.bool(forKey: "lcdSim")
+    }
+    static func applyLCD(_ d: SCNMaterial) {
+        d.shaderModifiers = [.geometry: lcdGeometry, .surface: lcdSim ? lcdSurface : lcdSurfacePlain]
+    }
+    /// The setting changed: swap the shader on every loaded display (carousel clones share these materials).
+    @objc private func lcdChanged() {
+        DispatchQueue.main.async { [self] in
+            for m in loaded.values { if let d = m.display { Phone3DController.applyLCD(d) } }
+            reshow = 30
+        }
     }
 
     /// Loads Resources/<name>.usdz (once per name).
@@ -738,9 +757,7 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             d.diffuse.minificationFilter = .linear
             d.diffuse.mipFilter = .linear
             // The screen image goes to the LCD shader's own texture (Phone3DController.show), not diffuse.
-            // A/B switch (purplish.env): PURPLISH_3D_LCD=0 draws the screen texture plain, without the LCD pixel simulation.
-            let lcd = ProcessInfo.processInfo.environment["PURPLISH_3D_LCD"] != "0"
-            d.shaderModifiers = [.geometry: Phone3DController.lcdGeometry, .surface: lcd ? Phone3DController.lcdSurface : Phone3DController.lcdSurfacePlain]
+            Phone3DController.applyLCD(d)
             d.setValue(SCNMaterialProperty(contents: Phone3DController.blackImage(PhoneSpec.current.screenPx) as Any), forKey: "lcdTex")
             display = d
         }

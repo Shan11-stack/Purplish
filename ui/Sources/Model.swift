@@ -306,6 +306,13 @@ final class EmuModel: ObservableObject {
     @Published var hideButtons: Bool = UserDefaults.standard.bool(forKey: "hideButtons") {
         didSet { UserDefaults.standard.set(hideButtons, forKey: "hideButtons") }
     }
+    /// 3D view: the display's LCD pixel simulation (Phone3DController.lcdSim). UserDefaults, applies at once.
+    @Published var lcdSim: Bool = Phone3DController.lcdSim {
+        didSet {
+            UserDefaults.standard.set(lcdSim, forKey: "lcdSim")
+            NotificationCenter.default.post(name: Phone3DController.lcdSimChanged, object: nil)
+        }
+    }
     @Published var showFPS: Bool = UserDefaults.standard.bool(forKey: "showFPS") {
         didSet { UserDefaults.standard.set(showFPS, forKey: "showFPS"); fps = nil; fpsLast = nil }
     }

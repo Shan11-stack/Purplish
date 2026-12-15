@@ -760,6 +760,11 @@ struct GraphicsPage: View {
                     .labelsHidden()
                 }
             }
+            Section {
+                Toggle("LCD Simulation", isOn: $m.lcdSim)
+            } footer: {
+                Text("3D view: draws the screen's pixels, RGB subpixels and the gaps between rows when zoomed in, as on the real panel.")
+            }
             Section("Debug") {
                 Toggle("Show FPS", isOn: $m.showFPS)
             }

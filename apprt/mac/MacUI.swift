@@ -120,6 +120,11 @@ private struct GraphicsSettingsTab: View {
                      : "Smooth scales with simple filtering. Softer, but never adds sharpening.")
             }
             Section {
+                Toggle("LCD Simulation", isOn: $m.lcdSim)
+            } footer: {
+                Text("3D view: draws the screen's pixels, RGB subpixels and the gaps between rows when zoomed in, as on the real panel.")
+            }
+            Section {
                 Toggle("120 Hz Refresh", isOn: $m.hz120)
                 Toggle(isOn: $m.hz120FrameGen) {
                     Text("Frame Generation")
