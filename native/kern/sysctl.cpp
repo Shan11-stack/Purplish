@@ -10,6 +10,7 @@
 // Introspection ({0,2} next, {0,3} name2oid, {0,4} oidfmt, {0,5} name) is in sysctl_dispatch().
 // Unknown mibs and names log one `[sysctl] UNKNOWN` line per distinct mib and return ENOENT.
 // Writes: EPERM unless the node has F_WR and a `set` (all callers are root).
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include "abi64.h"
 #include <sys/time.h>
@@ -324,7 +325,17 @@ Node& build_tree() {
         Node& tty = nd(kn, 69, "tty");
         lint(tty, 1, "ptmx_max", [] { return (int64_t)127; });
     }
-    lstr(kn, 200, "bootargs", [] { return std::string(); });   // ours (not an xnu number)
+    // kern.bootargs (ours, not an xnu number). A jailbroken guest gets cs_enforcement_disable=1, as its jailbreak set:
+    // iOS 6 launchctl (bootstrap and load) reads job plists from files only with it, otherwise only from the signed
+    // xpcd cache, so the jobs packages put in /Library/LaunchDaemons (Cydia startup, OpenSSH's sshd) never load.
+    // That folder is the sign: only jailbreak packages create it. IOSUSER_BOOTARGS sets the string outright.
+    lstr(kn, 200, "bootargs", []() -> std::string { return ""; }).get = [](Ctx& c, Out& o) {
+        if (const char* b = getenv("IOSUSER_BOOTARGS")) { pack_str(o, b); return 0; }
+        struct stat st;
+        const std::string ld = c.k.vfs.resolve("/Library/LaunchDaemons");
+        pack_str(o, !ld.empty() && stat(ld.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? "cs_enforcement_disable=1" : "");
+        return 0;
+    };
     // OID_AUTO kern oids (xnu numbers them at boot; ours)
     lstr(kn, 0x101, "uuid", [] {
         const auto& os = profile::os();
