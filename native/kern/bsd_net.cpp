@@ -155,6 +155,15 @@ Ret sys_bind(Kernel& k, const uint32_t* a) {
     socklen_t l;
     if (!sa_in(k, a[1], a[2], sa, l, true)) return Ret::fail(EINVAL);
     net::rewrite_bind(&sa, l);
+    // A guest sshd's port 22 is a privileged port on the host (an iPhone app may not bind it) and is
+    // Remote Login's on a Mac, so it listens on host port 2222: ssh -p 2222 root@<host>.
+    if (sa.ss_family == AF_INET || sa.ss_family == AF_INET6) {
+        uint16_t* port = sa.ss_family == AF_INET ? &((sockaddr_in*)&sa)->sin_port : &((sockaddr_in6*)&sa)->sin6_port;
+        if (ntohs(*port) == 22) {
+            *port = htons(2222);
+            fprintf(stderr, "[net] %d bind: guest port 22 -> host port 2222\n", k.task().pid);
+        }
+    }
     int r = hostio::bind(s, (sockaddr*)&sa, l);
     // The guest's fixed ports share the host's port space: on an iPhone host, its own lockdownd holds
     // 62078 (iPhone OS 1.x lockdownd exits when its bind fails), and on a Mac another emulator may. The
