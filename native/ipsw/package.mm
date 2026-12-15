@@ -192,6 +192,15 @@ static const Firmware kFirmware[] = {
      "e5e061077217c4937e14d9c4ae1eeb8d69827aa4838168033dd5f1806ab485306a8aa3cf",
      "6e5c635103889247829075ded26d2f60a1d44caba3f23a9c55e97dfdc52883ae",
      "1d4ef80ab147f5bce75d73c49f82e932"},
+    // iOS 4.3.3 on the iPhone 4, bring-up. Keys "Durango_8J2_(iPhone3,1)" from api.ipsw.me/v4/keys/ipsw/iPhone3,1/8J2
+    // (RootFS 038-1423-003.dmg); URL, size, SHA-1 (7dcfd428d08e089f41ceb984ad0ce57d374fde04) from
+    // api.ipsw.me/v4/ipsw/iPhone3,1/8J2.
+    {"ios4.3.3", "iPhone3,1", "4.3.3", "8J2", "n90ap",
+     "https://secure-appldnld.apple.com/iPhone4/041-1011.20110503.q7fGc/iPhone3,1_4.3.3_8J2_Restore.ipsw",
+     "iPhone3,1_4.3.3_8J2_Restore.ipsw", 698558606ull,
+     "246f17ec6660672b3207ece257938704944a83601205736409b61fc3565512559abd0f82",
+     "ee8c985b98fa297c43ccbe1cfdb18bd5998d5cf118f67f9fd452e624f128958f",
+     "d94f193539d8ec75a94b142e15a2c8a4"},
     // iOS 4.3.5 on the iPhone 3GS, bring-up. Keys "Durango_8L1_(iPhone2,1)" from api.ipsw.me/v4/keys/ipsw/iPhone2,1/8L1
     // (RootFS 038-2287-002.dmg); URL, size, SHA-1 (80119c009590066dc093ccaeafc9056c05fb73ff, checked on the download)
     // from api.ipsw.me/v4/ipsw/iPhone2,1/8L1.

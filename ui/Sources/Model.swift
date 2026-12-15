@@ -441,6 +441,7 @@ final class EmuModel: ObservableObject {
                   extraFirmwares: [FirmwareDef(os: "7.1.2", profile: "ios7.1.2", beta: true),
                                    FirmwareDef(os: "4.0", profile: "ios4.0:n90ap", beta: true),
                                    FirmwareDef(os: "4.2.1", profile: "ios4.2.1", beta: true),
+                                   FirmwareDef(os: "4.3.3", profile: "ios4.3.3:n90ap", beta: true),
                                    FirmwareDef(os: "4.3.5", profile: "ios4.3.5:n90ap", beta: true),
                                    FirmwareDef(os: "5.0", profile: "ios5.0", beta: true),
                                    FirmwareDef(os: "5.1.1", profile: "ios5.1.1:n90ap", beta: true)],

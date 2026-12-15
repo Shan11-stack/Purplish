@@ -183,6 +183,17 @@ static const Os kOses[] = {
      false,   // surface_info_v5
      true,    // iokit_inband_first (else GetDisplaySize reads 0 scalars out: IOSurface creates of width 0)
      true},   // mfb_swap_v6 (216-byte swap block; the IOSurface info block stays the iOS 4 one)
+    // iOS 4.3.3 (build 8J2, xnu-1735.46, Darwin 11.0.0), bring-up (iPhone 4). Same kernel family as 4.3.5: its table
+    // and flags. Kernel version string is a guess until read from the 8J2 kernelcache.
+    {"ios4.3.3", "8J2", "4.3.3", "11.0.0", 199506, "xnu-1735.46~10", &kern::ios43_table,
+     0, 0, 1, true, true, 0, false, false, 0x40000000, false, false, true, nullptr, nullptr, 0x2fe00000,
+     false,   // port_context32
+     false,   // iokit_no_var_output
+     false,   // mfb_swap_notify_trace
+     false,   // mig64
+     false,   // surface_info_v5
+     true,    // iokit_inband_first
+     true},   // mfb_swap_v6
     // iOS 5.0 (build 9A334, xnu-1878.4.43, Darwin 11.0.0), bring-up on branch ios-versions (iPhone 4S; the same build
     // runs on the iPhone 4). The 9A334 kernelcache syscallnames[] number everything like xnu-2107 (psynch, kevent64,
     // fileport/pid_* at 430..436, shared_region_map_and_slide_np 438), so kern::ios5_table is the iOS 6 table minus the
