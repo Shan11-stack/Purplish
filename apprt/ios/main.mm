@@ -675,11 +675,13 @@ static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     set_exec_rule(kJbmeRule, false);
     set_exec_rule(kJbmeSbRule, false);
     std::string om = os_major();
-    if (om == "4") { seed_tls_shim(ov); seed_jbme(ov); }
+    // armv6 guest (iPod touch 2G, iPhone/3G): tlsshim and jbme are armv7 only, so dyld would kill what they are put in.
+    const bool armv6 = ipa_macho_armv6_only(pkg + "/rootfs/usr/sbin/syslogd");
+    if (om == "4" && !armv6) { seed_tls_shim(ov); seed_jbme(ov); }
     if (om != "2"&& om != "3" && om != "4" && om != "5" && !is_ios6()) { LOG("iOS %s: app installs and app fixes are off (iOS 2-6 only for now)", om.c_str()); return false; }
     if (is_ios6()) seed_app_compat(ov);
-    // iPhone OS 1/2 (armv6): the armv6 builds (armv6fix.py).
-    bool v6 = om == "1" || om == "2" || (strncmp(ipsw::known_firmware(profile_name()) ? ipsw::known_firmware(profile_name())->version : "", "3.0", 3) == 0 && ipa_macho_armv6_only(pkg + "/rootfs/usr/sbin/syslogd"));   // also iOS 3.0 on the 3G
+    // armv6 guests: the armv6 builds (armv6fix.py). iPhone OS 1/2 always are.
+    bool v6 = om == "1" || om == "2" || armv6;
     std::string inst = guest_resource(v6 ? @"appinstalld-armv6" : @"appinstalld"), wrap = guest_resource(v6 ? @"syslogd-wrap-armv6" : @"syslogd-wrap");
     if (inst.empty() || wrap.empty()) { LOG("no IPA installer in this build (apprt/ios/guest not built): app installs are off"); return false; }
     std::string real = ov + "/usr/sbin/syslogd.real", rootsl = pkg + "/rootfs/usr/sbin/syslogd";

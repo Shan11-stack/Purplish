@@ -395,17 +395,19 @@ static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     set_exec_rule(kTlsShimRule, false);
     set_exec_rule(kJbmeRule, false);
     set_exec_rule(kJbmeSbRule, false);
-    if (const ipsw::Firmware* f4 = ipsw::known_firmware(profile_name()); f4 && f4->version[0] == '4' && f4->version[1] == '.') {
+    // armv6 guest (iPod touch 2G, iPhone/3G): tlsshim and jbme are armv7 only, so dyld would kill what they are put in.
+    const bool armv6 = ipa_macho_armv6_only(pkg + "/rootfs/usr/sbin/syslogd");
+    if (const ipsw::Firmware* f4 = ipsw::known_firmware(profile_name()); !armv6 && f4 && f4->version[0] == '4' && f4->version[1] == '.') {
         seed_tls_shim(ov);
         seed_jbme(ov);
     }
     if (const ipsw::Firmware* f6 = ipsw::known_firmware(profile_name()); f6 && f6->version[0] == '6' && f6->version[1] == '.')
         seed_app_compat(ov);
     NSBundle* b = NSBundle.mainBundle;
-    // iPhone OS 1/2 (armv6): the armv6 builds (apprt/ios/guest/armv6fix.py).
+    // armv6 guests: the armv6 builds (apprt/ios/guest/armv6fix.py). iPhone OS 1/2 always are.
     const ipsw::Firmware* fw = ipsw::known_firmware(profile_name());
     bool v6 = (fw && (fw->version[0] == '1' || fw->version[0] == '2') && fw->version[1] == '.') ||
-              (fw && !strncmp(fw->version, "3.0", 3) && ipa_macho_armv6_only(pkg + "/rootfs/usr/sbin/syslogd"));   // also iOS 3.0 on the 3G
+              armv6;
     NSString* inst = [b pathForResource:(v6 ? @"appinstalld-armv6" : @"appinstalld") ofType:@"guest"];
     NSString* wrap = [b pathForResource:(v6 ? @"syslogd-wrap-armv6" : @"syslogd-wrap") ofType:@"guest"];
     if (!inst || !wrap) { LOG("no IPA installer in this build: app installs are off"); return false; }
