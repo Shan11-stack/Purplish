@@ -17,6 +17,10 @@ bool purplish_frame_size(int* w, int* h);       // guest screen size in pixels; 
 void purplish_set_screen_shown(bool on);        // false: 2D screen view hidden under the 3D phone, not drawn
 bool purplish_package_dir(const char* profile, char* buf, int n);   // a profile's iOS package dir (may not exist)
 int purplish_delete_package(const char* profile, bool user_only);   // another (not picked) iOS: user data or all; 1 = done
+// Settings > Storage > Files: a profile's guest rootfs and overlay dirs (the running iOS's when it is the picked one);
+// erase_pending: Reset is queued, so the overlay goes at the next start. false = profile unknown.
+bool purplish_fs_paths(const char* profile, char* root, char* overlay, int n, bool* erase_pending);
+#include "../../native/kern/guestfs.h"   // purplish_fs_list / _mkdir / _remove / _move / _import / _export
 void purplish_touch(int phase, int x, int y);   // one finger, screen pixels: 0 began, 1 moved, 2 ended
 typedef struct { uint64_t id; int32_t phase, x, y; } PurplishTouch;   // one finger; id stable while it is down
 void purplish_touches(const PurplishTouch* t, int n);   // multitouch: the changed fingers of one event, one HID frame

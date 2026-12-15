@@ -947,6 +947,17 @@ extern "C" bool purplish_package_dir(const char* profile, char* buf, int n) {
     snprintf(buf, (size_t)n, "%s", pkg_dir_for(profile).c_str());
     return true;
 }
+// Settings > Storage > Files: the guest dirs of a profile's iOS (native/kern/guestfs.h does the file work). The
+// picked one's overlay is in state_dir() and a PURPLISH_PKG dev package has its own rootfs.
+extern "C" bool purplish_fs_paths(const char* profile, char* root, char* overlay, int n, bool* erase_pending) {
+    if (!profile || !ipsw::known_firmware(profile) || n <= 0) return false;
+    std::string pkg = pkg_dir_for(profile), sd = pkg, r = pkg + "/rootfs";
+    if (pkg == ipsw_pkg_dir()) { sd = state_dir(); r = boot_pkg_dir() + "/rootfs"; }
+    snprintf(root, (size_t)n, "%s", r.c_str());
+    snprintf(overlay, (size_t)n, "%s", (sd + "/overlay").c_str());
+    if (erase_pending) *erase_pending = access((sd + "/.erase").c_str(), F_OK) == 0;
+    return true;
+}
 // Another device's / version's iOS only (the picked one goes through purplish_erase_device / _ios). 1 = done.
 extern "C" int purplish_delete_package(const char* profile, bool user_only) {
     if (!profile || !ipsw::known_firmware(profile)) return 0;

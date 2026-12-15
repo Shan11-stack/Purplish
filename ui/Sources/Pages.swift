@@ -16,6 +16,7 @@ struct StartNav: View {
                     case .graphics: GraphicsPage()
                     case .jit: JITPage()
                     case .storage: StoragePage()
+                    case .files: FilesEntry(profile: m.profile, name: "\(m.device.name) \(m.firmware(of: m.device).title)")
                     }
                 }
                 .toolbar {
@@ -52,6 +53,9 @@ struct SettingsPage: View {
                 NavigationLink(value: Route.jit) { Label("JIT", systemImage: "bolt") }
                 #endif
                 NavigationLink(value: Route.storage) { Label("Storage", systemImage: "internaldrive") }
+                if m.backend.guestFiles(m.profile) != nil {
+                    NavigationLink(value: Route.files) { Label("Files", systemImage: "folder") }
+                }
                 ShareLink(item: RunLog(), preview: SharePreview("Purplish log", image: Image(systemName: "doc.text"))) {
                     Label("Share Log", systemImage: "doc.text")
                 }
@@ -610,6 +614,12 @@ struct StorageVersionPage: View {
                 Text("System is iOS itself. User is your settings, apps and data in it."
                      + ((st.sizes[item.id]?.precompiled ?? 0) > 0 ? " Precompiled Code is translated system code kept so iOS starts faster." : ""))
             }
+            Section {
+                NavigationLink {
+                    FilesEntry(profile: item.firmware.profile, name: name)
+                } label: { Label("Files", systemImage: "folder") }
+            }
+            .disabled(busy)
             Section {
                 Button(role: .destructive) { confirmReset = true } label: { Label("Reset User Data", systemImage: "arrow.counterclockwise") }
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete iOS", systemImage: "trash") }

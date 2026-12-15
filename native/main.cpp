@@ -47,6 +47,7 @@
 #include "cpu/jit_pcache.h"
 #include "kern/seed.h"
 #include "kern/vfs.h"
+#include "kern/guestfs.h"
 #include "loader/macho.h"
 #include "profile/profile.h"
 #include "mem/guest_mem.h"
@@ -770,6 +771,8 @@ int main(int argc, char** argv) {
         fprintf(stderr, "ios-user: IOSUSER_STATS on (cycle counting, syscall timing, rootfs read log)\n");
     }
     vfs.overlay = overlay;
+    // The host app's file manager (kern/guestfs.h) works through this Vfs while iOS runs.
+    struct LiveVfsGuard { explicit LiveVfsGuard(const kern::Vfs* v) { guestfs_set_live(v); } ~LiveVfsGuard() { guestfs_set_live(nullptr); } } live_vfs(&vfs);
 
     kern::Kernel k(vfs, profile::os().table(), trace);
     // Experimental 120 Hz: App Store apps

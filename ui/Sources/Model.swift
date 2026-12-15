@@ -4,7 +4,7 @@ import Metal
 import os
 #endif
 
-enum Route: Hashable { case interface, graphics, jit, storage }
+enum Route: Hashable { case interface, graphics, jit, storage, files }
 
 /// How the running phone is shown. fit (default): real size when the whole body fits, else scaled down to fit, centred;
 /// real: the 3D model at real size, resting at the bottom (as the drawn phone was), bezels trimmed on a short host;
@@ -143,6 +143,7 @@ protocol EmulatorBackend: AnyObject {
     func frameCounts() -> (screen: UInt64, gl: UInt64)
     func packageDir(_ profile: String) -> URL?
     func deletePackage(_ profile: String, userOnly: Bool) -> Bool
+    func guestFiles(_ profile: String) -> GuestFiles?
 }
 extension EmulatorBackend {
     /// 3D phone: latest frame into `tex` (BGRA8, frameSize) if newer than `serial`. false: use frameImage().
@@ -156,8 +157,31 @@ extension EmulatorBackend {
     func packageDir(_ profile: String) -> URL? { nil }
     /// Another (not picked) iOS: deletes its user data (userOnly) or the whole package. false = refused.
     func deletePackage(_ profile: String, userOnly: Bool) -> Bool { false }
+    /// Settings > Storage > Files: the guest filesystem of a profile's iOS. nil = not available here.
+    func guestFiles(_ profile: String) -> GuestFiles? { nil }
     /// Touch ID: whether the finger on the Home button is an enrolled one (false: every match fails).
     func setFingerKnown(_ known: Bool) {}
+}
+
+/// One item in a guest folder (Files).
+struct GuestFileEntry: Identifiable, Hashable {
+    enum Kind { case folder, file, folderLink, link, other }
+    let name: String, path: String, kind: Kind, size: Int64, modified: Date
+    let system: Bool   // part of iOS itself (the rootfs), not something added or changed since
+    var id: String { path }
+    var isFolder: Bool { kind == .folder || kind == .folderLink }
+}
+
+/// A guest filesystem for the Files browser (apprt/shared/GuestFiles.swift over native/kern/guestfs.h). Paths are
+/// guest paths; every call throws a POSIXError (ENXIO: this iOS has never started, so it has no user data yet).
+protocol GuestFiles: AnyObject {
+    var erasePending: Bool { get }   // Reset is queued: the user data, changes made here included, goes at the next start
+    func list(_ dir: String) throws -> [GuestFileEntry]
+    func makeFolder(_ path: String) throws
+    func remove(_ path: String) throws
+    func move(_ from: String, to: String) throws
+    func importItem(_ url: URL, to path: String) throws   // a host file or folder, copied to the new guest path
+    func exportItem(_ path: String, to url: URL) throws   // a guest file or folder, copied to the new host path
 }
 
 /// One guest finger in screen pixels; id stays the same while the finger is down (UITouch pointer, 0 for the mouse).

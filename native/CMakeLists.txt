@@ -68,6 +68,7 @@ ios_user_target(ios-user
     kern/mach.cpp
     kern/host_vm.cpp
     kern/vfs.cpp
+    kern/guestfs.cpp
     kern/seed.cpp
     kern/bsd_extra.cpp
     kern/bsd_thread.cpp
