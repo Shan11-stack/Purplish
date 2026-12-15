@@ -432,13 +432,13 @@ Ret sys_close(Kernel& k, const uint32_t* a) {
 Ret sys_access(Kernel& k, const uint32_t* a) {
     std::string h = k.hpath(a[0]);
     int amode = (int)a[1] & ~W_OK;  // rootfs is read-only on the host; pretend writable
-    // iPhone OS 3.0 on the 2G/3G (S5L8900, MBX): QuartzCore's M2Display picks its window server by context probe
+    // iOS 3.x and 4.x on the MBX boards (2G/3G, iPod touch 2G): QuartzCore's M2Display picks its window server by context probe
     // (7A341 CA::WindowServer::M2Display ctor): an ES 2.0 context gives EAGLServer, else MBXServer, which renders
     // and swaps through the MBX 2D unit (MBX2D.framework, AppleMBXDevice; not emulated: jump to NULL in
     // RenderMBX2D::fill_opaque, abort in add_swap_token). The guest GL override grants ES 2.0 only where
     // OpenGLES.framework/GLEngine.bundle exists (the SGX boards), so here it exists for SpringBoard alone, the
-    // process that hosts the 3.x window server; apps still see the 3G's ES 1.1.
-    if (!strncmp(profile::os().version, "3.", 2) && k.gpath(a[0]) == "/System/Library/Frameworks/OpenGLES.framework/GLEngine.bundle" &&
+    // process that hosts the window server; apps still see the 3G's ES 1.1.
+    if ((atoi(profile::os().version) == 3 || atoi(profile::os().version) == 4) && k.gpath(a[0]) == "/System/Library/Frameworks/OpenGLES.framework/GLEngine.bundle" &&
         k.task().exe.find("/SpringBoard.app/SpringBoard") != std::string::npos)
         return Ret::ok(0);
     // X_OK from the mode bits: the iOS app sandbox answers access(X_OK) with EPERM, and
