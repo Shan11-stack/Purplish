@@ -249,6 +249,8 @@ extern "C" void dynarmic_jit_space_stats64(size_t* sc, size_t* task, size_t* nta
 extern "C" void dynarmic_jit_pressure_stats(unsigned long long* reclaims, unsigned long long* reclaimed_bytes,
                                             unsigned long long* alloc_failures, unsigned long long* small_chunks,
                                             unsigned long long* bails);
+extern "C" void dynarmic_set_shared_cap(size_t bytes);    // A32 shared-cache space cap (0 = none)
+extern "C" unsigned long long dynarmic_jit_sc_overflow();  // shared-cache blocks put in task spaces past the cap
 
 namespace {
 
@@ -500,6 +502,15 @@ struct Pool {
         next_report = 8u << 20;
         fprintf(stderr, "[jit] pool %zu MB ready at RX %p RW %p, %s\n", mb, (void*)rx, (void*)rw, purplish_jit_mode());
         jit_step("jit: pool %zu MB ready at RX %p RW %p, %s (%s)", mb, (void*)rx, (void*)rw, purplish_jit_mode(), g_mode_why);
+        {
+            // The A32 shared-cache space is never emptied (threads of every task sit in it), so left alone it fills a
+            // small pool and per-task spaces thrash (128 MB pool, 12 apps: shared 125 MB, task spaces 2.6 MB, CPU
+            // +52%, apps killed). Past this share of the pool, new shared-cache code goes to task spaces, which are
+            // reclaimable. IOSUSER_JIT_SC_CAP_PCT: share in percent (default 60; 0 = no cap).
+            long pct = 60;
+            if (const char* e = getenv("IOSUSER_JIT_SC_CAP_PCT")) pct = atol(e);
+            dynarmic_set_shared_cap(pct > 0 && pct < 100 ? size / 100 * (size_t)pct : 0);
+        }
         gov_start();
         if (stats) {
             // IOSUSER_JIT_STATS_SECS: report interval (default 10 s).
@@ -518,10 +529,10 @@ struct Pool {
                     for (auto& f : freed) largest = f.len > largest ? f.len : largest;
                     if (top > bump && top - bump > largest) largest = top - bump;
                     fprintf(stderr, "[jit] pool @%.0f s: live %.1f MB, high-water %.1f MB of %zu MB, %zu free slices (largest free %.1f MB), far links %llu, "
-                                    "chunk tails %.1f MB live (%.1f MB total); SC space %.1f MB, %zu task spaces %.1f MB; "
+                                    "chunk tails %.1f MB live (%.1f MB total); SC space %.1f MB (%llu blocks to task spaces), %zu task spaces %.1f MB; "
                                     "reclaims %llu (%.1f MB), alloc failures %llu, smaller chunks %llu, CodeMemoryLow exits %llu; given back %.1f MB, refaulted %zu pages; governor level %d, refusals %llu\n",
                             secs(), live / 1048576.0, hw() / 1048576.0, size >> 20, freed.size(), largest / 1048576.0, dynarmic_jit_far_links(),
-                            tails / 1048576.0, dynarmic_jit_tail_waste() / 1048576.0, sc / 1048576.0, nt, task / 1048576.0,
+                            tails / 1048576.0, dynarmic_jit_tail_waste() / 1048576.0, sc / 1048576.0, dynarmic_jit_sc_overflow(), nt, task / 1048576.0,
                             rc, rb / 1048576.0, af, sm, bl, given_bytes / 1048576.0, refaulted, gov_level.load(), gov_refusals);
                     size_t s64 = 0, t64 = 0, nt64 = 0, th64 = 0, nth64 = 0;
                     dynarmic_jit_space_stats64(&s64, &t64, &nt64, &th64, &nth64);
