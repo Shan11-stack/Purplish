@@ -542,7 +542,7 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
     var dropToken = 0
 
     // Placement (main thread).
-    private static let fov: CGFloat = 30                 // vertical, degrees
+    static let fov: CGFloat = 30                         // vertical, degrees
     private(set) var mode: StageMode?
     private var target = CGRect.zero, size = CGSize.zero
     private var zoomF: CGFloat = 1

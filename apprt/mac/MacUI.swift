@@ -400,7 +400,17 @@ final class StageWindow: NSWindow {
 
     /// The running phone's room in mm (width, height): upright, or turned (Stage3DView.target's landscape centre).
     private func room(_ p: PhoneSpec) -> (w: CGFloat, h: CGFloat) {
-        turned ? (p.bodyH + 2, p.bodyW + 2) : (p.bodyW + 2, p.bodyH + 0.7)
+        let (w, h) = turned ? (p.bodyH + 2, p.bodyW + 2) : (p.bodyW + 2, p.bodyH + 0.7)
+        return (w, h + tiltRoom(across: w, tall: h))
+    }
+    /// Extra mm under the phone for the keyboard tilt (A/D, up to maxTilt): it swings half the phone toward the
+    /// camera, and in perspective that half grows taller. The bar above leaves room at the top; at the bottom the
+    /// tight window clipped it (iPod touch 5G). Leaning by s at camera distance D (the view's height at
+    /// Phone3DController.fov, here a touch short of the real one) scales that end by D / (D - s).
+    private func tiltRoom(across w: CGFloat, tall h: CGFloat) -> CGFloat {
+        let s = w / 2 * sin(Self.maxTilt)
+        let d = h / (2 * tan(Phone3DController.fov / 2 * .pi / 180))
+        return (h / 2 * s / (d - s)).rounded(.up)
     }
     fileprivate func pickerSize(_ k: CGFloat) -> NSSize {
         let p = Self.ref
