@@ -1023,10 +1023,10 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             case .portraitUpsideDown: v = SIMD3(-r.x, -r.y, r.z)
             default: break
             }
-            // The model holds its pose in the room while the screen turns: it turns the other way, a little less.
+            // The model turns with the hand (same way as the host), a little less.
             let k = 0.8, lim = 0.35
-            tx = max(-lim, min(lim, -v.x * k))
-            ty = max(-lim, min(lim, -v.y * k))
+            tx = max(-lim, min(lim, v.x * k))
+            ty = max(-lim, min(lim, v.y * k))
         }
         let cur = tiltN.eulerAngles
         let a = min(1, dt / 0.12)
