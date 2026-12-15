@@ -970,9 +970,9 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
 
 #if os(iOS)
     // Picker on iOS: the device row leans with the host's own turn (tiltN, about the body's centre), from the attitude
-    // (gyro), so a turn about the vertical (side to side) counts too, not only what changes gravity. Relative, not
-    // absolute: a slowly following rest attitude means the phone always settles square-on however it is held, and only
-    // a turn of the hand moves it. Off with Reduce Motion, and outside the picker.
+    // (gyro), so a turn about the vertical (side to side) counts too, not only what changes gravity. Relative to how
+    // the host was held when the picker came up (that pose is square-on); it never drifts back on its own. Off with
+    // Reduce Motion, and outside the picker.
     private var motion: CMMotionManager?
     private static let tiltSensor = CMMotionManager().isDeviceMotionAvailable
     private var qFast = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), qRest = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
@@ -1012,7 +1012,6 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             let q = simd_quatd(ix: c.x, iy: c.y, iz: c.z, r: c.w)
             if !qSeen { qFast = q; qRest = q; qSeen = true }
             qFast = simd_slerp(qFast, q, min(1, dt / 0.06))    // smooth hand jitter
-            qRest = simd_slerp(qRest, q, min(1, dt / 2.5))     // rest pose drifts to how it is held
             // The turn since the rest pose, in the host's own axes (x right, y up, z out of the screen).
             var d = qRest.inverse * qFast
             if d.real < 0 { d = simd_quatd(vector: -d.vector) }
