@@ -25,15 +25,6 @@ const Bootstrap& cydia_bootstrap_ios6() {
     return b;
 }
 
-const Bootstrap& cydia_substrate_ios345() {
-    static const Bootstrap b = {
-        "https://raw.githubusercontent.com/LukeZGD/Legacy-iOS-Kit/4b0a582f4d53e105be373b495734c8ed639fd634/resources/jailbreak/cydiasubstrate.tar",
-        "b9e438729cbb3a8ceb8d885545facaff908c1e4f5ff463488e5b6cab198a854f",
-        133120,
-    };
-    return b;
-}
-
 static std::string hex(const uint8_t* p, size_t n) {
     static const char* d = "0123456789abcdef";
     std::string s;
@@ -400,12 +391,6 @@ JailbreakResult install_bootstrap(const JailbreakOptions& o) {
 
     if (std::string e = unpack_tar(tar, L, o, R, false, o.progress); !e.empty()) return fail(e);
     if (R.files == 0) return fail("tar: no files");
-    for (const std::string& x : o.extra_tars) {   // Legacy-iOS-Kit order: after freeze
-        std::ifstream in(x, std::ios::binary);
-        std::vector<uint8_t> t((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (t.empty()) return fail("cannot read " + x);
-        if (std::string e = unpack_tar(t, L, o, R, true, nullptr); !e.empty()) return fail(x + ": " + e);
-    }
 
     // APT 0.7 Strict (lib) 0.7.25.3-16 over the bootstrap's -14. Its https method (a link to http) offers TLS 1.2;
     // -14's offers TLS 1.0 only, which GitHub Pages refuses (LukeZGD's repo: SSL -9836). Cydia also asks for the

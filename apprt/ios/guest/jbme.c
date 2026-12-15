@@ -1,12 +1,15 @@
-// jbme.dylib: JailbreakMe 3.0 on iOS 4 (Safari). Inserted into MobileSafari only (IOSUSER_EXEC_ENV, set by the host
-// next to the TLS shim). Not an exploit and it contains none: the page's Install button points a hidden iframe at the
-// site's own PDF (a data: URL), which MobileSafari hands to WebKit's WebPDFView. This replaces
-// -[WebPDFView finishedLoadingWithDataSource:]: when the finished data is one of the site's known payload PDFs
-// (SHA-256), the bytes are never given to CoreGraphics (nothing of the PDF is parsed or run) and the emulator is
-// asked, through the guest->host event file /dev/purplish/jbme, to do what the exploit's install stage did: unpack the
-// Cydia bootstrap (native/ipsw/jailbreak.cpp, jbme_install). The open() returns once the host has finished, so Safari
-// stands still for the install as it did on a real phone: the page's 50 ms timer sees a gap of seconds and shows its
-// "success" page. Any other PDF goes to WebKit unchanged.
+// jbme.dylib: JailbreakMe 3.0 on iOS 4.x. Inserted into MobileSafari and SpringBoard (IOSUSER_EXEC_ENV, set by the host
+// next to the TLS shim). Not an exploit and it contains none.
+// Safari: the page's Install button points a hidden iframe at the site's own PDF (a data: URL), which MobileSafari hands
+// to WebKit's WebPDFView. -[WebPDFView finishedLoadingWithDataSource:] is replaced: when the data is one of the site's
+// known payload PDFs (SHA-256), the bytes are never given to CoreGraphics (nothing of the PDF is parsed or run). The
+// emulator is asked, through /dev/purplish/jbme, to do what the exploit's install stage did (apprt/shared/jbme_install.h:
+// Cydia's bootstrap into the overlay, in the background), and Safari closes to the Home screen as it did on a phone.
+// SpringBoard: on com.purplish.jbme.start a Cydia icon appears like an App Store download (an SBDownloadingIcon with
+// SpringBoard's own progress bar, "Loading..." then "Installing..."), driven by /var/mobile/Media/Purplish/jbme-progress
+// (the host, then appinstalld, which waits for inbox/jbme-go: the bar reached "Installing..."). Cydia's boot job then
+// registers the app (uicache) and SpringBoard swaps the icon as for a finished App Store download. No respring.
+// Any other PDF goes to WebKit unchanged.
 typedef unsigned int uint32_t;
 typedef unsigned char uint8_t;
 typedef unsigned long size_t;
@@ -30,6 +33,32 @@ int write(int, const void*, unsigned long);
 unsigned long strlen(const char*);
 int snprintf(char*, size_t, const char*, ...);
 int usleep(unsigned);
+long read(int, void*, unsigned long);
+int notify_post(const char*);
+void* dlopen(const char*, int);
+Class objc_allocateClassPair(Class, const char*, size_t);
+void objc_registerClassPair(Class);
+BOOL class_addMethod(Class, SEL, IMP, const char*);
+IMP class_getMethodImplementation(Class, SEL);
+void objc_msgSend_stret(void);
+typedef const void* CFTypeRef;
+CFTypeRef CFStringCreateWithCString(const void*, const char*, unsigned);
+CFTypeRef CFArrayCreate(const void*, const void**, long, const void*);
+extern const char kCFTypeArrayCallBacks[];
+typedef double CFAbsoluteTime;
+CFAbsoluteTime CFAbsoluteTimeGetCurrent(void);
+CFTypeRef CFRunLoopGetMain(void);
+CFTypeRef CFRunLoopTimerCreate(const void*, CFAbsoluteTime, double, unsigned long, long, void (*)(CFTypeRef, void*), void*);
+void CFRunLoopAddTimer(CFTypeRef, CFTypeRef, CFTypeRef);
+void CFRunLoopTimerInvalidate(CFTypeRef);
+extern const CFTypeRef kCFRunLoopCommonModes;
+CFTypeRef CFNotificationCenterGetDarwinNotifyCenter(void);
+void CFNotificationCenterAddObserver(CFTypeRef, const void*, void (*)(CFTypeRef, void*, CFTypeRef, const void*, CFTypeRef),
+                                     CFTypeRef, const void*, long);
+typedef struct { float x, y, w, h; } CGRect;
+typedef struct objc_ivar* Ivar;
+Ivar class_getInstanceVariable(Class, const char*);
+long ivar_getOffset(Ivar);
 
 static void say(const char* s) { write(2, s, strlen(s)); }
 
@@ -101,6 +130,9 @@ static int is_payload(const char* hex) {
 static void (*orig_finished)(id, SEL, id);
 static SEL sel_data;
 
+static id msg0(id o, const char* sel) { return objc_msgSend(o, sel_registerName(sel)); }
+static CFTypeRef str(const char* s) { return CFStringCreateWithCString(0, s, 0x08000100); }
+
 static void finished(id self, SEL cmd, id ds) {
     id data = ds ? objc_msgSend(ds, sel_data) : 0;
     long n = data ? CFDataGetLength(data) : 0;
@@ -109,13 +141,14 @@ static void finished(id self, SEL cmd, id ds) {
         sha256(CFDataGetBytePtr(data), (size_t)n, hex);
         if (is_payload(hex)) {
             say("[jbme] JailbreakMe payload PDF: not parsed; asking the host to install Cydia\n");
-            int fd = open("/dev/purplish/jbme", 0);   // returns when the host is done
-            if (fd >= 0) {
-                close(fd);
-                // The page decides "success" when its JS timer stalls for more than 2 s (Safari froze while the real
-                // exploit ran). A fast host install must not look like a hang that never happened: hold 3 s.
-                usleep(3000000);
-            } else say("[jbme] host has no JailbreakMe install (/dev/purplish/jbme)\n");
+            int fd = open("/dev/purplish/jbme", 0);   // the host starts the install and returns
+            if (fd < 0) { say("[jbme] host has no JailbreakMe install (/dev/purplish/jbme)\n"); return; }
+            close(fd);
+            notify_post("com.purplish.jbme.start");   // SpringBoard: the downloading Cydia icon
+            // Safari leaves for the Home screen, where Cydia is coming in. This runs on WebKit's thread: UIKit only on
+            // the main one.
+            ((void (*)(id, SEL, SEL, id, BOOL))objc_msgSend)(msg0((id)objc_getClass("UIApplication"), "sharedApplication"),
+                sel_registerName("performSelectorOnMainThread:withObject:waitUntilDone:"), sel_registerName("terminateWithSuccess"), 0, 0);
             return;
         }
         snprintf(line, sizeof line, "[jbme] PDF %ld bytes sha256 %s: not a JailbreakMe payload\n", n, hex);
@@ -124,8 +157,174 @@ static void finished(id self, SEL cmd, id ds) {
     orig_finished(self, cmd, ds);
 }
 
+// ---- SpringBoard: the downloading Cydia icon ----
+static const char* const kLeaf = "com.purplish.jbme.download.cydia";   // the placeholder's leaf identifier
+static const char* const kCydia = "com.saurik.Cydia";
+static id icon;              // PurplishJBMEIcon, while it is on the Home screen
+static id bar;               // its SBDownloadingProgressBar (the icon's own _progressView, or one added here)
+static float shown;          // what the bar shows: eases toward the real progress, a download's pace
+static int phase;            // 0 loading, 1 installing, 2 done (swap), 3 failed
+static int had_art;
+static CFTypeRef timer;
+static IMP super_image;
+
+static int read_progress(int* permille, char* st, int n) {
+    char b[64];
+    int fd = open("/var/mobile/Media/Purplish/jbme-progress", 0);
+    if (fd < 0) return 0;
+    long k = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (k <= 0) return 0;
+    b[k] = 0;
+    int v = 0, i = 0;
+    while (b[i] >= '0' && b[i] <= '9') v = v * 10 + (b[i++] - '0');
+    while (b[i] == ' ') i++;
+    int j = 0;
+    while (b[i] > ' ' && j < n - 1) st[j++] = b[i++];
+    st[j] = 0;
+    *permille = v;
+    return 1;
+}
+static int same(const char* a, const char* b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+static int has_art(void) { int fd = open("/Applications/Cydia.app/icon.png", 0); if (fd < 0) return 0; close(fd); return 1; }
+
+static id icon_name(id self, SEL cmd) {
+    static CFTypeRef loading, installing;
+    if (!loading) { loading = str("Loading\xE2\x80\xA6"); installing = str("Installing\xE2\x80\xA6"); }
+    return (id)(phase >= 1 && shown >= 0.89f ? installing : loading);
+}
+// Cydia's own art once the bootstrap has put it on disk (App Store downloads also show their artwork); before that,
+// SpringBoard's blank placeholder.
+static id icon_image(id self, SEL cmd, int fmt) {
+    if (has_art()) {
+        id img = objc_msgSend((id)objc_getClass("UIImage"), sel_registerName("imageWithContentsOfFile:"), str("/Applications/Cydia.app/icon.png"));
+        if (img) {
+            id out = ((id (*)(id, SEL, int, BOOL))objc_msgSend)(img, sel_registerName("_applicationIconImageForFormat:precomposed:"), fmt, 0);
+            // Dimmed while it downloads, as App Store downloads are.
+            if (out) return ((id (*)(id, SEL, id, float))objc_msgSend)(self, sel_registerName("darkenedIconImage:alpha:"), out, 0.5f);
+        }
+    }
+    return ((id (*)(id, SEL, int))super_image)(self, cmd, fmt);
+}
+static float icon_progress(id self, SEL cmd) { return shown; }
+static void icon_launch(id self, SEL cmd) {}
+static BOOL icon_no(id self, SEL cmd) { return 0; }
+
+static void finish(void) {
+    if (timer) { CFRunLoopTimerInvalidate(timer); timer = 0; }
+    id model = msg0((id)objc_getClass("SBIconModel"), "sharedInstance");
+    id ctl = msg0((id)objc_getClass("SBIconController"), "sharedInstance");
+    const void* leaf[1] = { str(kLeaf) };
+    const void* app[1] = { str(kCydia) };
+    CFTypeRef leafs = CFArrayCreate(0, leaf, 1, kCFTypeArrayCallBacks), apps = CFArrayCreate(0, app, 1, kCFTypeArrayCallBacks);
+    // uicache (in Cydia's boot job) registers Cydia and SpringBoard's own download completion swaps the icon (same
+    // bundle id); this is the fallback when it did not.
+    id still = objc_msgSend(model, sel_registerName("leafIconForIdentifier:"), str(kLeaf));
+    if (phase == 2 && !still) say("[jbme] Cydia installed\n");
+    else if (phase == 2) {
+        // As for a finished App Store download: SpringBoard loads the new application, then puts its icon where the
+        // downloading one was.
+        id appc = msg0((id)objc_getClass("SBApplicationController"), "sharedInstance");
+        ((void (*)(id, SEL, CFTypeRef, BOOL, BOOL, BOOL))objc_msgSend)(appc, sel_registerName("loadApplicationsAndIcons:reveal:popIn:reloadAllIcons:"),
+                                                                     apps, 0, 0, 0);
+        ((void (*)(id, SEL, CFTypeRef, CFTypeRef))objc_msgSend)(model, sel_registerName("replaceDownloadingIconIdentifiers:withAppIconIdentifiers:"),
+                                                               leafs, apps);
+        say("[jbme] Cydia installed: downloading icon replaced\n");
+    } else {
+        ((void (*)(id, SEL, id, BOOL))objc_msgSend)(ctl, sel_registerName("removeIcon:animate:"), icon, 1);
+        objc_msgSend(model, sel_registerName("removeIcon:"), icon);
+        say("[jbme] Cydia install failed: downloading icon removed\n");
+    }
+    icon = 0; bar = 0;
+}
+
+static void tick(CFTypeRef t, void* info) {
+    if (!icon) return;
+    int pm = 0;
+    char st[32] = "";
+    if (read_progress(&pm, st, sizeof st)) {
+        if (same(st, "failed")) { phase = 3; finish(); return; }
+        int ph = same(st, "done") ? 2 : same(st, "installing") ? 1 : 0;
+        if (ph > phase) phase = ph;
+    }
+    // A download's pace: the bar eases toward the real figure (at most 8% a second), so a fast host unpack still
+    // reads as a download. "Installing..." holds near full until Cydia's boot job is done.
+    float target = phase == 0 ? (pm > 850 ? 850 : pm) / 850.0f * 0.9f : phase == 1 ? 0.97f : 1.0f;
+    float step = 0.1f * 0.08f, was = shown;
+    shown = shown + (target - shown > step ? step : target > shown ? target - shown : 0);
+    static long off_progress = -1, off_view = -1;
+    if (off_progress < 0) {
+        Ivar a = class_getInstanceVariable(objc_getClass("SBDownloadingIcon"), "_progress");
+        Ivar b = class_getInstanceVariable(objc_getClass("SBDownloadingIcon"), "_progressView");
+        off_progress = a ? ivar_getOffset(a) : 0;
+        off_view = b ? ivar_getOffset(b) : 0;
+    }
+    if (off_progress) *(float*)((char*)icon + off_progress) = shown;
+    id own = off_view ? *(id*)((char*)icon + off_view) : 0;   // SpringBoard's bar, when the icon made one
+    if (own && own != bar) {
+        if (bar) msg0(bar, "removeFromSuperview");
+        bar = own;
+    }
+    if (bar) {
+        ((void (*)(id, SEL, float))objc_msgSend)(bar, sel_registerName("setProgress:"), shown);
+        msg0(bar, "updateFill");
+    }
+    if ((was < 0.89f) != (shown < 0.89f)) {   // "Loading..." -> "Installing...": appinstalld may run Cydia's boot job now
+        msg0(icon, "updateDisplayName");   // SBDownloadingIcon caches its label text
+        msg0(icon, "updateLabel");
+        int fd = open("/var/mobile/Media/Purplish/inbox/jbme-go", 0x601, 0644);
+        if (fd >= 0) close(fd);
+    }
+    if (!had_art && has_art()) { had_art = 1; msg0(icon, "reloadIconImage"); }
+    if (phase == 2 && shown >= 0.97f) finish();
+}
+
+static void start(CFTypeRef center, void* observer, CFTypeRef name, const void* object, CFTypeRef info) {
+    if (icon) return;
+    Class base = objc_getClass("SBDownloadingIcon");
+    static Class k;
+    if (!k && base) {
+        k = objc_allocateClassPair(base, "PurplishJBMEIcon", 0);
+        super_image = class_getMethodImplementation(base, sel_registerName("generateIconImage:"));
+        class_addMethod(k, sel_registerName("displayName"), (IMP)icon_name, "@8@0:4");
+        class_addMethod(k, sel_registerName("_realDisplayName"), (IMP)icon_name, "@8@0:4");
+        class_addMethod(k, sel_registerName("generateIconImage:"), (IMP)icon_image, "@12@0:4i8");
+        class_addMethod(k, sel_registerName("progress"), (IMP)icon_progress, "f8@0:4");
+        class_addMethod(k, sel_registerName("launch"), (IMP)icon_launch, "v8@0:4");
+        class_addMethod(k, sel_registerName("allowsUninstall"), (IMP)icon_no, "c8@0:4");
+        objc_registerClassPair(k);
+    }
+    if (!k) { say("[jbme] no SBDownloadingIcon in this SpringBoard\n"); return; }
+    phase = 0; shown = 0; had_art = has_art();
+    icon = objc_msgSend(msg0((id)k, "alloc"), sel_registerName("initWithLeafIdentifier:"), str(kLeaf));
+    objc_msgSend(icon, sel_registerName("setApplicationBundleID:"), str(kCydia));
+    id model = msg0((id)objc_getClass("SBIconModel"), "sharedInstance");
+    id ctl = msg0((id)objc_getClass("SBIconController"), "sharedInstance");
+    objc_msgSend(model, sel_registerName("addIcon:"), icon);
+    ((void (*)(id, SEL, id, BOOL, BOOL, BOOL))objc_msgSend)(ctl, sel_registerName("addNewIconToDesignatedLocation:animate:scrollToList:saveIconState:"),
+                                                          icon, 1, 1, 0);
+    // SpringBoard's own download bar, at the place SBDownloadingIcon puts it.
+    id iv = msg0(icon, "iconImageView");
+    CGRect b, f;
+    ((void (*)(CGRect*, id, SEL))objc_msgSend_stret)(&b, iv, sel_registerName("bounds"));
+    Class pb = objc_getClass("SBDownloadingProgressBar");
+    ((void (*)(CGRect*, id, SEL, CGRect))objc_msgSend_stret)(&f, (id)pb, sel_registerName("defaultFrameForIconBounds:"), b);
+    bar = ((id (*)(id, SEL, CGRect))objc_msgSend)(msg0((id)pb, "alloc"), sel_registerName("initWithFrame:"), f);
+    objc_msgSend(iv, sel_registerName("addSubview:"), bar);
+    timer = CFRunLoopTimerCreate(0, CFAbsoluteTimeGetCurrent() + 0.1, 0.1, 0, 0, tick, 0);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+    say("[jbme] downloading Cydia icon on the Home screen\n");
+}
+
 __attribute__((constructor)) static void jbme_init(void) {
     if (!objc_getClass("NSObject")) return;
+    if (objc_getClass("SpringBoard") && objc_getClass("SBDownloadingIcon")) {
+        // This dylib names no CoreFoundation dependency (stub link), so its initializer can run before CF's: dlopen
+        // runs CF's initializers first.
+        if (!dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 1)) return;
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), 0, start, str("com.purplish.jbme.start"), 0, 4);
+        return;
+    }
     Class c = objc_getClass("WebPDFView");
     if (!c) return;
     sel_data = sel_registerName("data");

@@ -328,15 +328,14 @@ static bool pf_ioctl(Kernel& k, HostFile& f, uint32_t cmd, uint32_t arg, Ret& r)
 }
 
 // /dev/purplish/jbme: the JailbreakMe hook in Safari (apprt/ios/guest/jbme.c) saw the site's payload PDF and, instead
-// of letting WebKit parse it, opens this. The host stands in for the exploit's result: it installs the Cydia
-// bootstrap (ios_user_guest_event, a host app or IOSUSER_JBME_CMD). Synchronous: Safari stays frozen for the install,
-// as it did on a phone, and that stall is what makes the page show "You should have seen Cydia install".
+// of letting WebKit parse it, opens this. The host stands in for the exploit's result: it starts installing the Cydia
+// bootstrap (ios_user_guest_event: a host app, or IOSUSER_JBME_CMD) and returns at once; its progress goes to
+// /var/mobile/Media/Purplish/jbme-progress, which SpringBoard's half of jbme.c shows as a downloading Cydia icon.
 extern "C" int ios_user_guest_event(const char* name);
 static bool jbme_open(Kernel& k, const std::string& g, int flags, Ret& r) {
     if (k.vfs.normalize(g, k.task().cwd) != "/dev/purplish/jbme") return false;
     int rc = ios_user_guest_event("jbme");
     if (rc < 0) { r = Ret::fail(ENOENT); return true; }
-    k.vfs.reload_suid();
     int fd = open("/dev/null", O_RDWR);
     if (fd < 0) { r = Ret::fail(errno); return true; }
     auto f = std::make_shared<HostFile>(fd);

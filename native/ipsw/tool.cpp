@@ -12,12 +12,6 @@ int main(int argc, char** argv) {
         if (!ipsw::fetch_bootstrap(b, argc > 4 ? argv[4] : "", dest, nullptr, &err)) { fprintf(stderr, "FAILED: %s\n", err.c_str()); return 1; }
         ipsw::JailbreakOptions jo;
         jo.tarball = dest; jo.rootfs = argv[2]; jo.overlay = argv[3];
-        // IOS345=1: Legacy-iOS-Kit's iOS 3-5 extra (cydiasubstrate.tar), as JailbreakMe on iOS 4 installs it
-        if (const char* v = getenv("IOS345"); v && *v == '1') {
-            std::string sub = std::string(argv[3]) + "/../cydiasubstrate.tar";
-            if (!ipsw::fetch_bootstrap(ipsw::cydia_substrate_ios345(), "", sub, nullptr, &err)) { fprintf(stderr, "FAILED: %s\n", err.c_str()); return 1; }
-            jo.extra_tars.push_back(sub);
-        }
         auto r = ipsw::install_bootstrap(jo);
         printf("%s: files %llu dirs %llu symlinks %llu skipped %llu errors %llu%s%s\n", r.ok ? "ok" : "FAILED",
                (unsigned long long)r.files, (unsigned long long)r.dirs, (unsigned long long)r.symlinks, (unsigned long long)r.skipped,

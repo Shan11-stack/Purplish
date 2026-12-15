@@ -406,23 +406,22 @@ void Vfs::note_mode(const std::string& h, int fd, uint32_t mode) const {
     for (uint64_t i : suid) f << i << "\n";
 }
 
-void Vfs::reload_suid() const {
-    std::lock_guard<std::mutex> g(suid_mu);
-    suid_loaded = false;
-    suid.clear();
-}
-
 bool Vfs::is_setuid(const std::string& h) const {
     struct stat st;
     if (stat(h.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
     if (st.st_mode & S_ISUID) return true;
     if (overlay.empty() || h.rfind(overlay, 0) != 0) return false;
     std::lock_guard<std::mutex> g(suid_mu);
-    if (!suid_loaded) {
+    // The host may add marks while iOS runs (JailbreakMe's live bootstrap install): read the index again when it changed.
+    struct stat ix;
+    int64_t m = stat((overlay + kSuidIndex).c_str(), &ix) == 0 ? (int64_t)ix.st_mtimespec.tv_sec * 1000000000 + ix.st_mtimespec.tv_nsec + ix.st_size : 0;
+    if (!suid_loaded || m != suid_mtime) {
+        suid.clear();
         std::ifstream f(overlay + kSuidIndex);
         uint64_t ino;
         while (f >> ino) suid.insert(ino);
         suid_loaded = true;
+        suid_mtime = m;
     }
     return suid.count((uint64_t)st.st_ino) != 0;
 }

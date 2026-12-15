@@ -84,7 +84,6 @@ public:
     // note_mode: the guest asked for `mode` on host file `h` (chmod / fchmod / bootstrap extraction).
     void note_mode(const std::string& h, int fd, uint32_t mode) const;
     bool is_setuid(const std::string& h) const;   // host S_ISUID, or recorded above
-    void reload_suid() const;   // the host wrote marks while iOS ran (a live bootstrap install): read the index again
 
 private:
     void wh_ensure() const { if (!wh_loaded.load(std::memory_order_acquire)) wh_load(); }
@@ -100,6 +99,7 @@ private:
     bool root_link(const std::string& host, std::string& target) const;
     mutable std::mutex suid_mu;
     mutable bool suid_loaded = false;
+    mutable int64_t suid_mtime = 0;
     mutable std::unordered_set<uint64_t> suid;
 };
 

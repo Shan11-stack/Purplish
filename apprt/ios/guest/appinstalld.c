@@ -249,6 +249,13 @@ static void* msg1(void* o, const char* sel, const void* a) { return ((void* (*)(
 // bag-type policy, so it uses the bag the host pre-seeded into itunesstored's cache (ipa_server_seed_prefs) instead of
 // Apple's signed bag, which iOS 6 cannot verify.
 static int proc_pid(const char* comm);
+static void jbme_progress(const char* line) {
+    int fd = open(DIRP "/.jbme-progress", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    write(fd, line, strlen(line));
+    close(fd);
+    rename(DIRP "/.jbme-progress", DIRP "/jbme-progress");
+}
 // installd is unpacking a package: it stages in /var/tmp/install_staging.XXXXXX.
 static int install_staging(void) {
     DIR* d = opendir("/private/var/tmp");
@@ -601,45 +608,22 @@ int main(void) {
 
     for (;;) {
         char name[256] = "";
-        // JailbreakMe: the host unpacked the Cydia bootstrap into the overlay (see jbme.c, kern/bsd_file.cpp) and left
-        // this marker. What comex's installer did next: Cydia's boot job (firmware packages, uicache as mobile, which
-        // puts the Cydia icon on the Home screen). The same script syslogd-wrap runs at every later boot.
+        // JailbreakMe: the host unpacked the Cydia bootstrap into the overlay (apprt/shared/jbme_install.h) and left
+        // this marker. Cydia's boot job, as root: firmware packages, then uicache as mobile, which registers Cydia.app
+        // (the same script syslogd-wrap runs at every later boot). SpringBoard's downloading Cydia icon (jbme.c) shows
+        // "Installing..." meanwhile and turns into the Cydia icon on "done". No respring.
         if (unlink(DIRP "/inbox/jbme-post") == 0) {
-            int pid = fork();
+            // SpringBoard's half says when its bar has reached "Installing..." (30 s at most: none without it).
+            for (int k = 0; k < 120 && unlink(DIRP "/inbox/jbme-go") != 0; k++) usleep(250000);
+            jbme_progress("900 installing\n");
+            int pid = fork(), st = 1;
             if (pid == 0) {
                 char* a[] = { "/bin/bash", "/usr/libexec/cydia/startup", 0 };
                 execv(a[0], a);
                 _exit(1);
             }
-            if (pid > 0) { int st; waitpid(pid, &st, 0); }
-            // comex's installer: killall installd (launchd restarts it and it reads the cache uicache just wrote),
-            // then SpringBoard is told an app arrived.
-            int ip = proc_pid("installd");
-            if (ip > 0) kill(ip, 9);
-            usleep(1500000);
-            notify_post("com.apple.mobile.application_installed");
-            // SpringBoard reads its icon list at start: respring so the new Cydia icon shows (launchd restarts it).
-            // SBDontLockAfterCrash (SpringBoard's own preference) for this one restart: it comes back to the Home
-            // screen with Cydia on it, not to the lock screen. Cleared once the new SpringBoard is up.
-            void (*pset)(CFStringRef, CFTypeRef, CFStringRef, CFStringRef, CFStringRef) = dlsym(cf, "CFPreferencesSetValue");
-            unsigned char (*psync)(CFStringRef, CFStringRef, CFStringRef) = dlsym(cf, "CFPreferencesSynchronize");
-            const CFStringRef* anyhost = dlsym(cf, "kCFPreferencesAnyHost");
-            const CFTypeRef* yes = dlsym(cf, "kCFBooleanTrue");
-            CFStringRef key = mkstr(0, "SBDontLockAfterCrash", 0x08000100), app = mkstr(0, "com.apple.springboard", 0x08000100);
-            CFStringRef user = mkstr(0, "mobile", 0x08000100);
-            int prefs = pset && psync && anyhost && yes;
-            if (prefs) { pset(key, *yes, app, user, *anyhost); psync(app, user, *anyhost); }
-            int sp = proc_pid("SpringBoard");
-            if (sp > 0) kill(sp, 15);
-            if (prefs) {
-                for (int k = 0; k < 120; k++) {   // up to 60 s for the new SpringBoard, then a few seconds to start
-                    int np = proc_pid("SpringBoard");
-                    if (np > 0 && np != sp) { usleep(8000000); break; }
-                    usleep(500000);
-                }
-                pset(key, 0, app, user, *anyhost);
-                psync(app, user, *anyhost);
-            }
+            if (pid > 0) waitpid(pid, &st, 0);
+            jbme_progress(pid > 0 ? "1000 done\n" : "0 failed\n");
         }
         DIR* in = opendir(DIRP "/inbox");
         if (in) {

@@ -126,14 +126,11 @@ bool package_ready(const std::string& pkgdir);
 // ---- jailbreak (jailbreak.cpp): a Cydia bootstrap unpacked into the overlay ----
 struct Bootstrap { const char *url, *sha256; uint64_t size; };
 const Bootstrap& cydia_bootstrap_ios6();   // Legacy-iOS-Kit freeze.tar.gz (Cydia 1.1.30), pinned commit
-// Legacy-iOS-Kit cydiasubstrate.tar: Substrate fix debs (Cydia AutoInstall) it adds to freeze for iOS 3.x-5.x.
-const Bootstrap& cydia_substrate_ios345();
 // Download (src: URL or local file; empty = b.url) to dest, checked against b.sha256. A valid dest is kept as is.
 bool fetch_bootstrap(const Bootstrap& b, const std::string& src, const std::string& dest,
                      const std::function<bool(uint64_t, uint64_t)>& progress, std::string* err);
 struct JailbreakOptions {
     std::string tarball, rootfs, overlay;   // tarball: a fetched (verified) .tar.gz
-    std::vector<std::string> extra_tars;    // plain .tars unpacked over it (Legacy-iOS-Kit's per-version extras)
     std::function<void(uint64_t, uint64_t)> progress;
 };
 struct JailbreakResult { bool ok = false; std::string error; uint64_t files = 0, dirs = 0, symlinks = 0, skipped = 0, errors = 0, bytes = 0; };
