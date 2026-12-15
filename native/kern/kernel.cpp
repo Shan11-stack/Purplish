@@ -271,8 +271,10 @@ bool Kernel::load_image(mem::GuestMem& m, const std::string& path, const std::ve
                 cpu::set_shared_code_range(kSharedRegionLo, kSharedRegionHi);
                 fprintf(stderr, "[jit] shared region text 0x%08x-0x%08x shared across tasks\n", kSharedRegionLo, kSharedRegionHi);
             }
+            cache_template->host_loading = true;   // host patches: not guest stores (no per-page marks either)
             if (b) patch_swp(*cache_template, cache_lo, cache_hi);
             if (b && !getenv("IOSUSER_REAL_MIS")) patch_mis(*cache_template, cache_path);
+            cache_template->host_loading = false;
             cache_template->sc_private = false;   // host patches: every task gets them (not a guest store)
         }
     }
@@ -833,9 +835,11 @@ void Kernel::invalidate(Task& t, uint32_t addr, uint32_t len, Inval src) {
     // the caller changed the memory before this check: cpu.h CodePages): nothing to drop, no halt.
     const bool apply = src == Inval::Exec || !filter || t.code_filter_off.load(std::memory_order_relaxed) || t.code_pages.any(addr, len);
     perf::jit_inval_request(len, (int)src, apply);   // one guest range (each Jit of the task then drops its blocks in it)
-    if (t.mem && t.mem->sc_private.load(std::memory_order_relaxed)) {
+    if (t.mem && (t.mem->sc_private.load(std::memory_order_relaxed) || t.mem->sc_pages_gen.load(std::memory_order_relaxed))) {
         // The task stored into shared-cache code (Substrate hook): every Jit of it translates that
-        // code privately from now on (the cross-task space holds the unpatched code). Idempotent per Jit.
+        // code privately from now on (the cross-task space holds the unpatched code): all of it (sc_private),
+        // or only the pages it stored into (GuestMem::sc_page_bits: each Jit drops its lookup cache once).
+        // Idempotent per Jit.
         std::lock_guard<std::mutex> g(threads_mu);
         for (auto& th : all_threads)
             if (th->task == &t && th->cpu && !th->done) th->cpu->drop_shared_code();

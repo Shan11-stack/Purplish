@@ -174,6 +174,19 @@ public:
     // armv7 dyld's text, the same for 32-bit tasks (kern/kernel.cpp load_image): shared like dl_text_*.
     static inline std::atomic<uint32_t> dl32_text_lo{0}, dl32_text_hi{0};
     std::atomic<bool> sc_private{false};
+    // Per-page instead (32-bit tasks, shared-cache text; IOSUSER_SC_PERPAGE=0: off, whole task as before): a store
+    // into a page of [sc_text_lo, sc_text_hi) sets the page's bit here, bumps sc_pages_gen and marks the page
+    // hooked in the cross-task space (sc_page_hook, before the store lands). The task's Jits translate only those
+    // pages privately (dynarmic Jit::SetPrivateSharedPages). Bitmap allocated on the first such store, kept until
+    // the GuestMem goes (Jits read it unlocked); fork copies it, exec (clear) zeroes it.
+    std::atomic<std::atomic<uint64_t>*> sc_page_bits{nullptr};
+    std::atomic<uint32_t> sc_pages_gen{0};
+    static inline void (*sc_page_hook)(uint32_t addr) = nullptr;
+    static uint32_t sc_page_count() {
+        const uint32_t lo = sc_text_lo.load(), hi = sc_text_hi.load();
+        return hi > lo ? (hi - lo + 4095) >> 12 : 0;
+    }
+    static bool sc_perpage_on();
     bool host_loading = false;   // the loader writes an image (load_image64): its stores are not guest stores into shared code
 
     // Debug: the last 128 unmaps (address, length, tag), so a guest fault on unmapped memory can

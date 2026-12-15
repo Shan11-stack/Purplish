@@ -227,6 +227,7 @@ GuestMem::GuestMem() : prot_(kPages) {
 
 GuestMem::~GuestMem() {
     clear();
+    delete[] sc_page_bits.load();
     munmap(pt_, (size_t)kPages * sizeof(uintptr_t));
     va_add(VA_PT, -(int64_t)kPages * (int64_t)(sizeof(uintptr_t) + 1));
 }
@@ -376,6 +377,17 @@ void GuestMem::fork_from(const GuestMem& parent) {
     clear();
     is64 = parent.is64;
     sc_private.store(parent.sc_private.load());
+    if (std::atomic<uint64_t>* pb = parent.sc_page_bits.load()) {   // the child keeps the parent's patched pages
+        const uint32_t words = (sc_page_count() + 63) / 64;
+        std::atomic<uint64_t>* b = sc_page_bits.load();
+        if (!b) {
+            b = new std::atomic<uint64_t>[words];
+            for (uint32_t i = 0; i < words; i++) b[i].store(0, std::memory_order_relaxed);
+        }
+        for (uint32_t i = 0; i < words; i++) b[i].store(pb[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        sc_page_bits.store(b, std::memory_order_seq_cst);
+        sc_pages_gen.fetch_add(1);
+    }
     prot_ = parent.prot_;
     for (uint32_t i = 0; i < kPages; i++) {
         if (!(prot_[i] & Mapped)) continue;
@@ -413,6 +425,16 @@ void GuestMem::clear() {
     }
     maps_.clear();
     sc_private.store(false);
+    if (std::atomic<uint64_t>* b = sc_page_bits.load()) {   // exec: the new image has unpatched shared code again
+        const uint32_t words = (sc_page_count() + 63) / 64;
+        for (uint32_t i = 0; i < words; i++) b[i].store(0, std::memory_order_relaxed);
+        sc_pages_gen.fetch_add(1);
+    }
+}
+
+bool GuestMem::sc_perpage_on() {
+    static const bool on = [] { const char* e = getenv("IOSUSER_SC_PERPAGE"); return !e || atoi(e) != 0; }();
+    return on;
 }
 
 bool GuestMem::write_fault(uint32_t a) {
@@ -424,7 +446,26 @@ bool GuestMem::write_fault(uint32_t a) {
     if (!e) return false;
     if (!(e & F_NOWRITE)) return true;
     pf.hit = true;
-    if (!host_loading && ((a >= sc_text_lo.load(std::memory_order_relaxed) && a < sc_text_hi.load(std::memory_order_relaxed)) ||
+    const bool in_sc = a >= sc_text_lo.load(std::memory_order_relaxed) && a < sc_text_hi.load(std::memory_order_relaxed);
+    if (!host_loading && in_sc && !is64 && sc_perpage_on() && !sc_private.load(std::memory_order_relaxed)) {
+        // 32-bit task, shared-cache text: only this page leaves the shared JIT space for this task.
+        const uint32_t i = (a - sc_text_lo.load(std::memory_order_relaxed)) >> 12;
+        std::atomic<uint64_t>* b = sc_page_bits.load();
+        if (!b) {
+            const uint32_t words = (sc_page_count() + 63) / 64;
+            b = new std::atomic<uint64_t>[words];
+            for (uint32_t w = 0; w < words; w++) b[w].store(0, std::memory_order_relaxed);
+            sc_page_bits.store(b, std::memory_order_seq_cst);
+        }
+        const uint64_t bit = uint64_t(1) << (i & 63);
+        if (!(b[i >> 6].fetch_or(bit, std::memory_order_seq_cst) & bit)) {
+            sc_pages_gen.fetch_add(1, std::memory_order_seq_cst);
+            fprintf(stderr, "[jit] tag %llx: store into shared-cache code at 0x%08x: page 0x%08x leaves the shared JIT space for this task\n",
+                    tag_hook ? (unsigned long long)tag_hook() : 0ull, a, a & ~kPageMask);
+        }
+        // Before the store lands (our caller writes after we return): the cross-task space stops reaching into the page.
+        if (auto hook = sc_page_hook) hook(a);
+    } else if (!host_loading && (in_sc ||
          (is64 ? (a >= dl_text_lo.load(std::memory_order_relaxed) && a < dl_text_hi.load(std::memory_order_relaxed))
                : (a >= dl32_text_lo.load(std::memory_order_relaxed) && a < dl32_text_hi.load(std::memory_order_relaxed)))) &&
         !sc_private.exchange(true))

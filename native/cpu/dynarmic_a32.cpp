@@ -277,7 +277,10 @@ public:
         CodeMemoryWait wait;
         while (!stop_) {
             g_cur = this;
-            if (sc_on_.load(std::memory_order_relaxed) && mem_.sc_private.load(std::memory_order_relaxed)) drop_shared_code();
+            if (sc_on_.load(std::memory_order_relaxed)) {
+                if (mem_.sc_private.load(std::memory_order_relaxed)) drop_shared_code();
+                else sync_sc_pages();
+            }
             HaltReason hr = jit_->Run();
             if (stop_) break;
             if (Has(hr, HaltReason::UserDefined1)) break;
@@ -310,7 +313,19 @@ public:
     }
     // The task's shared-cache code changed (GuestMem::sc_private): translate it privately from now on.
     // Safe from other threads (the range lives in the task's space; ClearCache locks and halts).
+    // Per-page (GuestMem::sc_page_bits): the task made more shared-cache pages private (or exec cleared them):
+    // drop this Jit's lookup cache, which may hold shared translations of them (Resolve routes them to the task's
+    // own space from the moment the bit is set). Any thread.
+    void sync_sc_pages() {
+        const uint32_t g = mem_.sc_pages_gen.load(std::memory_order_acquire);
+        if (sc_seen_gen_.exchange(g, std::memory_order_acq_rel) != g) jit_->FlushSharedLookups();
+    }
+    // Also called (Kernel::invalidate) when only pages went private: then just sync_sc_pages.
     void drop_shared_code() override {
+        if (!mem_.sc_private.load()) {
+            if (sc_on_.load()) sync_sc_pages();
+            return;
+        }
         if (!sc_on_.exchange(false)) return;
         jit_->SetSharedCodeRange(sc_space_, 0, 0);
         jit_->ClearCache();   // private blocks may link into shared-cache blocks
@@ -349,7 +364,9 @@ public:
             fprintf(stderr, "[jit] shared-cache store at 0x%08x by pc=0x%08x lr=0x%08x\n", a, jit_->Regs()[15], jit_->Regs()[14]);
         // A store just made this task's shared-cache code private: stop before running more of it
         // (run() drops the shared space; Kernel::invalidate does it for the other threads).
-        if (sc_on_.load(std::memory_order_relaxed) && mem_.sc_private.load(std::memory_order_relaxed)) jit_->HaltExecution(HaltReason::CacheInvalidation);
+        if (sc_on_.load(std::memory_order_relaxed) && (mem_.sc_private.load(std::memory_order_relaxed) ||
+                                                        mem_.sc_pages_gen.load(std::memory_order_relaxed) != sc_seen_gen_.load(std::memory_order_relaxed)))
+            jit_->HaltExecution(HaltReason::CacheInvalidation);
     }
     void fault(uint32_t a, const char* kind) {
         if (stop_) return;  // already stopping: only report the first fault
@@ -537,6 +554,7 @@ private:
     std::shared_ptr<TaskShared> task_;   // keeps the shared code cache alive
     std::shared_ptr<A32::Jit::SharedSpace> sc_space_;   // cross-task shared-cache space, if used
     std::atomic<bool> sc_on_{false};
+    std::atomic<uint32_t> sc_seen_gen_{0};   // GuestMem::sc_pages_gen this Jit's lookup cache matches
 };
 
 struct TaskShared final : A32::UserCallbacks {
@@ -724,6 +742,17 @@ void DynarmicA32::setup(mem::GuestMem& m) {
             if (reserve) sc_jit->ReserveBlockTables(reserve);
         }
         sc_space_ = sc_space;
+        // Per-page private shared-cache code (GuestMem::sc_page_bits): pages this task (or the parent it forked
+        // from) patched run from the task's own space. A new Jit's lookup cache is empty: nothing to flush.
+        sc_seen_gen_ = m.sc_pages_gen.load();
+        if (const uint32_t n = mem::GuestMem::sc_page_count())
+            jit_->SetPrivateSharedPages(&m.sc_page_bits, mem::GuestMem::sc_text_lo.load(), n);
+        mem::GuestMem::sc_page_hook = [](uint32_t a) {
+            // IOSUSER_SC_NOMARK=1 (test only): skip the shared-space side (shows the shared links bypass Resolve).
+            static const bool nomark = [] { const char* e = getenv("IOSUSER_SC_NOMARK"); return e && atoi(e) != 0; }();
+            if (nomark) return;
+            if (A32::Jit* j = g_sc_jit_stats.load(std::memory_order_acquire)) j->MarkSharedPageHooked(a);
+        };
         if (!m.sc_private.load()) {   // else: a fork child of a task that patched shared-cache code
             jit_->SetSharedCodeRange(sc_space, g_sc_lo, g_sc_hi, g_dl_lo, g_dl_hi);
             sc_on_ = true;
