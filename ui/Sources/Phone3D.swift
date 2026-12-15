@@ -388,7 +388,8 @@ private struct ColorDots: View {
         let d = m.device
         if d.colors.count > 1 && m.headingOffset == 0 {
             let cur = m.colorIndex(d)
-            HStack(spacing: 10) {
+            // Closer together for many colourways (iPod touch 5G: six), so the row clears the version chip.
+            HStack(spacing: d.colors.count > 4 ? 5 : 10) {
                 ForEach(d.colors.indices, id: \.self) { i in
                     let c = d.colors[i]
                     Button { withAnimation(.easeOut(duration: 0.15)) { m.selectColor(i, of: d) } } label: {
