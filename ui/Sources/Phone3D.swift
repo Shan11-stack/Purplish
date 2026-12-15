@@ -274,12 +274,16 @@ struct DevicePickerPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             // Top row: iOS version on the left, cog on the right (one line, so the name never sits under them).
+            // Colourways (only devices with more than one): centred over the name; a long row (iPod touch 5G: six)
+            // is centred in the gap between the version chip and the cog instead, so it clears the chip.
+            let longRow = m.device.colors.count > 4
             HStack(spacing: 8) {
                 VersionChip()
-                Spacer()
+                Spacer(minLength: 0)
+                if longRow { ColorDots(); Spacer(minLength: 0) }
                 PickerCog()
             }
-            .overlay { ColorDots() }   // colourways, centred over the name (only devices with more than one)
+            .overlay { if !longRow { ColorDots() } }
             .padding(.horizontal, -8).padding(.top, -4)
             // Mac: midway between the top row and the button (the button's frame has room above its glass).
             Text(m.panelDevice.name).font(.title2.bold()).padding(.top, PlatformInfo.isMac ? 11 : 2)
