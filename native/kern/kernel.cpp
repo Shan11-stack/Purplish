@@ -183,7 +183,8 @@ Task* Kernel::create_task(mem::GuestMem* m, const std::string& exe, Task* parent
     qos::note_exe(*t);
 #endif
     t->mem = m;
-    t->monitor = cpu::make_exclusive_monitor(kMaxThreads);
+    // No per-task exclusive monitor: A32 Jits use the process-wide one (dynarmic_a32.cpp global_monitor), A64 Jits
+    // monitor64. One per task cost ~300 KB resident (4096 cache-line buckets) and was never read.
     t->slots.assign(kMaxThreads, false);
     t->self = ipc.new_port("task", make_task_kobject(*this, t.get()));
     t->start_ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();

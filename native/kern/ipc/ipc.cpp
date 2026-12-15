@@ -703,6 +703,7 @@ int32_t Ipc::receive(Task& t, uint32_t addr, uint32_t option, uint32_t rcv_size,
         // msg_receive_error: consume the message, hand back a bare header (dest name as local port, id) + trailer.
         auto dropped = std::move(p->queue.front());
         p->queue.pop_front();
+        if (p->queue.empty()) p->queue.shrink_to_fit();   // see below
         p->seqno++;
         cv.notify_key(p);
         auto rit = t.space.rev.find(p);
@@ -724,6 +725,8 @@ int32_t Ipc::receive(Task& t, uint32_t addr, uint32_t option, uint32_t rcv_size,
     }
     auto msg = std::move(p->queue.front());
     p->queue.pop_front();
+    // An empty deque keeps its 4 KB block: thousands of ports that once held a message held ~5 MB. Give it back.
+    if (p->queue.empty()) p->queue.shrink_to_fit();
     p->seqno++;
     cv.notify_key(p);   // a sender waiting for room (queue limit)
     return copyout(t, *msg, addr, rcv_size, option, p);
