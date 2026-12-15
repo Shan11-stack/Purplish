@@ -989,14 +989,18 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
 #if os(iOS)
     // Picker on iOS: the device row leans with the host's own turn (tiltN, about the body's centre), from the attitude
     // (gyro), so a turn about the vertical (side to side) counts too, not only what changes gravity. Relative to how
-    // the host was held when the picker came up (that pose is square-on); it never drifts back on its own. Off with
-    // Reduce Motion, and outside the picker.
+    // the host was held when the picker came up (that pose is square-on). It comes back square-on when the host has
+    // been held still for a few seconds, and at once on a swipe to another device, so it never stays stuck leaning.
+    // Off with Reduce Motion, and outside the picker.
     private var motion: CMMotionManager?
     private static let tiltSensor = CMMotionManager().isDeviceMotionAvailable
     private var qFast = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), qRest = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
     private var qSeen = false
     private var motionOn = false
     private var motionT: TimeInterval = 0
+    private var stillT: TimeInterval = 0          // how long the host has been held (nearly) still
+    private var recentreT: TimeInterval = 0       // a quick recentre is running (swipe), seconds left
+    private var recentreAsked = false             // main thread -> render thread, under lock
     private var uiOrient = UIInterfaceOrientation.portrait
 
     private func motionTilt(_ on: Bool) {
@@ -1030,6 +1034,19 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
             let q = simd_quatd(ix: c.x, iy: c.y, iz: c.z, r: c.w)
             if !qSeen { qFast = q; qRest = q; qSeen = true }
             qFast = simd_slerp(qFast, q, min(1, dt / 0.06))    // smooth hand jitter
+            // Back to square-on: quickly after a swipe, slowly once the hand has been still for a while.
+            lock.lock(); if recentreAsked { recentreAsked = false; recentreT = 0.5 }; lock.unlock()
+            if let w = m?.deviceMotion?.rotationRate, (w.x * w.x + w.y * w.y + w.z * w.z).squareRoot() < 0.25 {
+                stillT += dt
+            } else {
+                stillT = 0
+            }
+            if recentreT > 0 {
+                recentreT -= dt
+                qRest = simd_slerp(qRest, qFast, min(1, dt / 0.12))
+            } else if stillT > 2.5 {
+                qRest = simd_slerp(qRest, qFast, min(1, dt / 0.8))
+            }
             // The turn since the rest pose, in the host's own axes (x right, y up, z out of the screen).
             var d = qRest.inverse * qFast
             if d.real < 0 { d = simd_quatd(vector: -d.vector) }
@@ -1813,6 +1830,9 @@ _surface.diffuse = float4(saturate(c * mix(float3(1.0), m, ks) * mix(1.0, mv, kr
         slide.removeAllActions()
         slide.position.x = PlatformFloat(slideStart)
         stopIdle(0.2)   // neighbours have no sway: the centre phone must be straight before a swap
+#if os(iOS)
+        lock.lock(); recentreAsked = true; lock.unlock()   // the host's tilt starts again from how it is held now
+#endif
     }
 
 #if os(macOS)
