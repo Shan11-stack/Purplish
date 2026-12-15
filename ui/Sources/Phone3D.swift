@@ -969,14 +969,15 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
     }
 
 #if os(iOS)
-    // Picker on iOS: the device row leans with the host's own tilt (tiltN, about the body's centre). Relative, not
-    // absolute: a slow average of gravity is the rest pose, so the phone always settles square-on however it is held,
-    // and only a turn of the hand moves it. Off with Reduce Motion, and outside the picker.
+    // Picker on iOS: the device row leans with the host's own turn (tiltN, about the body's centre), from the attitude
+    // (gyro), so a turn about the vertical (side to side) counts too, not only what changes gravity. Relative, not
+    // absolute: a slowly following rest attitude means the phone always settles square-on however it is held, and only
+    // a turn of the hand moves it. Off with Reduce Motion, and outside the picker.
     private var motion: CMMotionManager?
     private static let tiltSensor = CMMotionManager().isDeviceMotionAvailable
-    private var gFast = SIMD3<Double>(0, 0, 0), gSlow = SIMD3<Double>(0, 0, 0)
-    private var gSeen = false
-    private var motionOn = false                 // render thread reads it (no lock: a stale frame is harmless)
+    private var qFast = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), qRest = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+    private var qSeen = false
+    private var motionOn = false
     private var motionT: TimeInterval = 0
     private var uiOrient = UIInterfaceOrientation.portrait
 
@@ -989,9 +990,9 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
                 let m = CMMotionManager()
                 guard m.isDeviceMotionAvailable else { return }
                 m.deviceMotionUpdateInterval = 1.0 / 60
-                m.startDeviceMotionUpdates()
+                m.startDeviceMotionUpdates(using: .xArbitraryZVertical)
                 motion = m
-                gSeen = false
+                qSeen = false
             }
             motionOn = true
         } else {
@@ -1001,30 +1002,32 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         }
     }
 
-    /// Render thread, every frame: eases tiltN toward the hand's lean (or back to square when off).
+    /// Render thread, every frame: eases tiltN toward the hand's turn (or back to square when off).
     private func motionFrame(_ time: TimeInterval) {
         let dt = motionT > 0 ? min(0.1, max(0, time - motionT)) : 1.0 / 60
         motionT = time
         var tx = 0.0, ty = 0.0
         lock.lock(); let m = motionOn ? motion : nil; let uiOrient = self.uiOrient; lock.unlock()
-        if let g = m?.deviceMotion?.gravity {
-            // Gravity in screen axes (x right, y up), whatever way the UI is turned.
-            var v = SIMD3<Double>(g.x, g.y, g.z)
-            switch uiOrient {
-            case .landscapeLeft: v = SIMD3(-g.y, g.x, g.z)
-            case .landscapeRight: v = SIMD3(g.y, -g.x, g.z)
-            case .portraitUpsideDown: v = SIMD3(-g.x, -g.y, g.z)
+        if let c = m?.deviceMotion?.attitude.quaternion {
+            let q = simd_quatd(ix: c.x, iy: c.y, iz: c.z, r: c.w)
+            if !qSeen { qFast = q; qRest = q; qSeen = true }
+            qFast = simd_slerp(qFast, q, min(1, dt / 0.06))    // smooth hand jitter
+            qRest = simd_slerp(qRest, q, min(1, dt / 2.5))     // rest pose drifts to how it is held
+            // The turn since the rest pose, in the host's own axes (x right, y up, z out of the screen).
+            var d = qRest.inverse * qFast
+            if d.real < 0 { d = simd_quatd(vector: -d.vector) }
+            let r = d.angle > 1e-9 ? d.axis * d.angle : SIMD3<Double>(0, 0, 0)
+            var v = r
+            switch uiOrient {                               // into screen axes, whatever way the UI is turned
+            case .landscapeLeft: v = SIMD3(-r.y, r.x, r.z)
+            case .landscapeRight: v = SIMD3(r.y, -r.x, r.z)
+            case .portraitUpsideDown: v = SIMD3(-r.x, -r.y, r.z)
             default: break
             }
-            if !gSeen { gFast = v; gSlow = v; gSeen = true }
-            gFast += (v - gFast) * min(1, dt / 0.08)   // smooth hand jitter
-            gSlow += (v - gSlow) * min(1, dt / 2.5)    // rest pose drifts to how it is held
-            // The model holds its pose in the room while the screen turns: right edge of the host goes down/away
-            // (g.x up) -> the model's right side comes forward; top tips away (g.y up, g.z down) -> its top comes forward.
-            let d = gFast - gSlow
+            // The model holds its pose in the room while the screen turns: it turns the other way, a little less.
             let k = 0.8, lim = 0.35
-            ty = max(-lim, min(lim, -d.x * k))
-            tx = max(-lim, min(lim, (d.y - d.z) * 0.5 * k))
+            tx = max(-lim, min(lim, -v.x * k))
+            ty = max(-lim, min(lim, -v.y * k))
         }
         let cur = tiltN.eulerAngles
         let a = min(1, dt / 0.12)
