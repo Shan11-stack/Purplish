@@ -35,8 +35,25 @@ struct RootView: View {
             m.backend.setScreenShown(on)
         }
         .sheet(isPresented: PlatformInfo.windowChrome ? .constant(false) : $m.showSettings) {   // Mac: a Settings window
-            StartNav(inSheet: true).environmentObject(m).sheetFrame()
+            StartNav(inSheet: true).environmentObject(m).sheetFrame().modifier(GlassSettingsSheet())
         }
+    }
+}
+
+/// iOS 26+: Settings as a half-height Liquid Glass sheet (drag up for full height). Every page in its stack draws its
+/// list on clear so the glass shows through. Earlier iOS: the full sheet as before.
+private struct GlassSettingsSheet: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26, *) {
+            content
+                .scrollContentBackground(.hidden)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        } else { content }
+        #else
+        content
+        #endif
     }
 }
 
