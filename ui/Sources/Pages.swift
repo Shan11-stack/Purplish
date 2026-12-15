@@ -16,7 +16,6 @@ struct StartNav: View {
                     case .graphics: GraphicsPage()
                     case .jit: JITPage()
                     case .storage: StoragePage()
-                    case .files: FilesEntry(profile: m.profile, name: "\(m.device.name) \(m.firmware(of: m.device).title)")
                     }
                 }
                 .toolbar {
@@ -53,9 +52,6 @@ struct SettingsPage: View {
                 NavigationLink(value: Route.jit) { Label("JIT", systemImage: "bolt") }
                 #endif
                 NavigationLink(value: Route.storage) { Label("Storage", systemImage: "internaldrive") }
-                if m.backend.guestFiles(m.profile) != nil {
-                    NavigationLink(value: Route.files) { Label("Files", systemImage: "folder") }
-                }
                 ShareLink(item: RunLog(), preview: SharePreview("Purplish log", image: Image(systemName: "doc.text"))) {
                     Label("Share Log", systemImage: "doc.text")
                 }
@@ -240,6 +236,19 @@ struct DeviceOptionsSection: View {
 
     var body: some View {
         Section {
+            if m.backend.guestFiles(m.profile) != nil {
+                NavigationLink {
+                    FilesEntry(profile: m.profile, name: m.deviceName)
+                } label: {
+#if os(macOS)
+                    Text("Files")
+                    Text("Add, move and delete files in iOS \(m.osVersion).")
+#else
+                    Label("Files", systemImage: "folder")
+#endif
+                }
+                .disabled(wipeBusy)
+            }
 #if os(macOS)
             macRows
 #else

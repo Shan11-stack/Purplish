@@ -93,10 +93,12 @@ struct MacSettingsView: View {
 private struct DeviceSettingsTab: View {
     @EnvironmentObject var m: EmuModel
     var body: some View {
-        Form {
-            DeviceOptionsSection()
+        NavigationStack {   // Files opens in it
+            Form {
+                DeviceOptionsSection()
+            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
     }
 }
 

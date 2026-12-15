@@ -3,12 +3,13 @@ import UniformTypeIdentifiers
 
 // MARK: Files
 
-/// Settings > Files (the picked iOS) and Settings > Storage > an iOS version > Files: browse the guest's filesystem,
+/// Settings > the device's Files (the picked iOS) and Settings > Storage > an iOS version > Files: browse the guest's filesystem,
 /// add files and folders from the host, move, rename, delete, and save copies out. The work goes through the guest
 /// kernel's overlay rules (native/kern/guestfs.h), so iOS itself is never changed on disk: deleting part of it hides it.
 
 /// State shared by every folder page of one browse: the filesystem, the item being moved, and a counter the pages
-/// reload on after a change.
+/// reload on after a change. Each pushed page gets it again with .environmentObject: a navigation destination takes
+/// the stack's environment, not the link's, so it would not find it otherwise.
 @MainActor final class FilesSession: ObservableObject {
     let fs: GuestFiles
     let name: String   // "iPhone 4 6.1.3", for messages
@@ -118,7 +119,7 @@ struct FolderPage: View {
             if !places.isEmpty {
                 Section("Places") {
                     ForEach(places, id: \.path) { p in
-                        NavigationLink { FolderPage(path: p.path) } label: { Label(p.title, systemImage: p.icon) }
+                        NavigationLink { FolderPage(path: p.path).environmentObject(s) } label: { Label(p.title, systemImage: p.icon) }
                     }
                 }
             }
@@ -178,7 +179,7 @@ struct FolderPage: View {
     @ViewBuilder private func row(_ e: GuestFileEntry) -> some View {
         Group {
             if e.isFolder {
-                NavigationLink { FolderPage(path: e.path) } label: { label(e) }
+                NavigationLink { FolderPage(path: e.path).environmentObject(s) } label: { label(e) }
             } else {
                 label(e)
             }
