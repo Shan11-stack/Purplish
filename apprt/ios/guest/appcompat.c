@@ -10,6 +10,11 @@
 //   nil ivar (crash at 0x4 on device) and the intro never plays. The binary reads its own __TEXT, so the code
 //   cannot be patched; instead initMoviePlayer runs with s3e's version struct set to 3.2 (the
 //   MPMoviePlayerViewController path, which iOS 6 still supports) and restored afterwards.
+// - The Sims 3 1.2.13 (com.ea.sims3inc): -[TextBoxDelegate createTextField] (0xbe3b0) does
+//   [textField setPlaceholder:title->cf]; [title->cf release]; on the CFString the TextBox's title midp::String owns
+//   (made by CFStringCreateWithCString, released again in ~String). Once UIKit frees the text field, the string is
+//   gone, and ~String's CFRelease of it crashes (SIGSEGV in CFRelease after naming a Sim in Create-a-Sim).
+//   createTextField runs with the title CFString retained once first, balancing the app's extra release.
 typedef unsigned int uint32_t;
 typedef signed char BOOL;
 typedef struct objc_class* Class;
@@ -61,7 +66,37 @@ static void cod141_install(void) {
     say("[appcompat] COD WAW Zombies II 1.4.1: initMoviePlayer takes the iOS 3.2 movie path\n");
 }
 
+// ---- The Sims 3 1.2.13 ----
+id objc_msgSend(id, SEL, ...);
+static void (*sims3_orig)(id, SEL);
+static SEL sims3_retain;
+
+static void sims3_createTextField(id self, SEL cmd) {
+    // self->m_implementation (ivar at +4) -> TextBox (+4) -> title midp::String (+0x14) -> CFString (+8): the same
+    // chain the app walks before its setPlaceholder:/release pair, which runs only when title is non-NULL.
+    char* impl = *(char**)((char*)self + 4);
+    char* tb = impl ? *(char**)(impl + 4) : 0;
+    char* title = tb ? *(char**)(tb + 0x14) : 0;
+    if (title) objc_msgSend(*(id*)(title + 8), sims3_retain);
+    sims3_orig(self, cmd);
+}
+
+static void sims3_install(void) {
+    if ((uint32_t)_dyld_get_image_header(0) != 0x1000 || _dyld_get_image_vmaddr_slide(0) != 0) return;
+    Class c = objc_getClass("TextBoxDelegate");
+    if (!c) return;
+    Method m = class_getInstanceMethod(c, sel_registerName("createTextField"));
+    if (!m || (uint32_t)method_getImplementation(m) != 0xbe3b0) return;
+    const volatile uint32_t* code = (const volatile uint32_t*)0xbe630;
+    if (code[0] != 0xe5904008 || code[8] != 0xeb0146e7) return;   // ldr r4, [r0, #8] ... bl objc_msgSend (release)
+    if (*(const volatile uint32_t*)0x138180 != 4) return;        // _OBJC_IVAR_$_TextBoxDelegate.m_implementation
+    sims3_retain = sel_registerName("retain");
+    sims3_orig = (void (*)(id, SEL))method_setImplementation(m, (IMP)sims3_createTextField);
+    say("[appcompat] The Sims 3 1.2.13: text box title no longer over-released\n");
+}
+
 __attribute__((constructor)) static void appcompat_init(void) {
     if (!objc_getClass("NSObject")) return;
     cod141_install();
+    sims3_install();
 }
