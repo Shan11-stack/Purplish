@@ -54,6 +54,8 @@ struct Pty {
     int slaves = 0;             // live slave HostFiles
     bool lnext = false;         // VLNEXT seen: next byte is literal
     std::string line;           // ICANON: the line being edited
+    uint32_t uid = 501, gid = 4;   // slave owner (grantpt gives it to the caller, mobile) and group tty; chown changes them
+    uint16_t mode = 0620;          // slave permissions; chmod changes them
     ~Pty() { if (s >= 0) hostio::close(s); }
 };
 
@@ -484,8 +486,9 @@ bool ioctl_hook(Kernel& k, HostFile& f, uint32_t cmd, uint32_t arg, Ret& r) {
 bool fstat_hook(HostFile& f, struct stat& s) {
     if (!f.pty) return false;
     // ptmx and ptsd majors are dynamic in xnu (cdevsw_add(-15)); the first free slots on iOS 6 are 15 / 16.
-    s.st_mode = S_IFCHR | (f.pty->master ? 0666 : 0620);
+    s.st_mode = S_IFCHR | (f.pty->master ? 0666 : f.pty->p->mode);
     s.st_rdev = f.pty->master ? makedev(15, 0) : makedev(16, f.pty->p->idx);
+    if (!f.pty->master) { s.st_uid = f.pty->p->uid; s.st_gid = f.pty->p->gid; }
     s.st_size = 0;
     s.st_blocks = 0;
     s.st_nlink = 1;
@@ -504,24 +507,84 @@ std::vector<std::string> dev_names() {
     return v;
 }
 
-bool stat_hook(Kernel& k, const std::string& guest_path, struct stat& s) {
+// The pty a guest path names: true for /dev/ptmx (p stays null) or a live /dev/ttysNNN.
+static bool node(Kernel& k, const std::string& guest_path, std::shared_ptr<Pty>& p) {
     const std::string g = k.vfs.normalize(guest_path, k.task().cwd);
-    int idx = -1;
-    if (g != "/dev/ptmx") {
-        if (g.rfind("/dev/ttys", 0) != 0 || g.size() != 12 || !isdigit((unsigned char)g[9]) || !isdigit((unsigned char)g[10]) ||
-            !isdigit((unsigned char)g[11]))
-            return false;
-        idx = atoi(g.c_str() + 9);
-        if (!find(idx)) return false;   // no such pty: ENOENT from the host lookup
-    }
+    if (g == "/dev/ptmx") return true;
+    if (g.rfind("/dev/ttys", 0) != 0 || g.size() != 12 || !isdigit((unsigned char)g[9]) || !isdigit((unsigned char)g[10]) ||
+        !isdigit((unsigned char)g[11]))
+        return false;
+    p = find(atoi(g.c_str() + 9));
+    return p != nullptr;   // no such pty: ENOENT from the host lookup
+}
+
+bool stat_hook(Kernel& k, const std::string& guest_path, struct stat& s) {
+    std::shared_ptr<Pty> p;
+    if (!node(k, guest_path, p)) return false;
+    const int idx = p ? p->idx : -1;
     memset(&s, 0, sizeof s);
-    s.st_mode = S_IFCHR | (idx < 0 ? 0666 : 0620);
+    s.st_mode = S_IFCHR | (p ? p->mode : 0666);
     s.st_rdev = idx < 0 ? makedev(15, 0) : makedev(16, idx);
     s.st_nlink = 1;
-    s.st_uid = idx < 0 ? 0 : 501;   // grantpt chowns the slave to the caller (mobile)
-    s.st_gid = 4;                   // tty
+    s.st_uid = p ? p->uid : 0;
+    s.st_gid = p ? p->gid : 4;   // tty
     s.st_blksize = 4096;
     s.st_dev = k.vfs.guest_dev("/dev");
+    return true;
+}
+
+static void set_attr(Pty& p, int mode, uint32_t uid, uint32_t gid) {
+    if (mode >= 0) p.mode = (uint16_t)(mode & 07777);
+    if (uid != 0xffffffffu) p.uid = uid;
+    if (gid != 0xffffffffu) p.gid = gid;
+}
+
+// SCM_RIGHTS passes only the host fd. The pty travels beside it, keyed by the socket's inode (xnu soo_stat:
+// unique per socket), and holds the end alive until the receiver takes it (the sender may close first).
+namespace {
+std::mutex g_sent_mu;
+std::map<ino_t, std::shared_ptr<PtyEnd>> g_sent;
+ino_t sock_ino(int fd) {
+    struct stat st;
+    return fd >= 0 && fstat(fd, &st) == 0 && S_ISSOCK(st.st_mode) ? st.st_ino : 0;
+}
+}  // namespace
+
+void note_send(const HostFile& f) {
+    if (!f.pty) return;
+    if (ino_t i = sock_ino(f.fd)) {
+        std::lock_guard<std::mutex> g(g_sent_mu);
+        g_sent[i] = f.pty;
+    }
+}
+
+void note_recv(HostFile& f) {
+    ino_t i = sock_ino(f.fd);
+    if (!i) return;
+    std::shared_ptr<PtyEnd> e;
+    {
+        std::lock_guard<std::mutex> g(g_sent_mu);
+        auto it = g_sent.find(i);
+        if (it == g_sent.end()) return;
+        e = std::move(it->second);
+        g_sent.erase(it);
+    }
+    f.pty = e;   // the sender's end, shared as dup() shares it
+    char name[24];
+    snprintf(name, sizeof name, "/dev/ttys%03d", e->p->idx);
+    f.gpath = e->master ? "/dev/ptmx" : name;
+}
+
+bool set_attr_hook(Kernel& k, const std::string& guest_path, int mode, uint32_t uid, uint32_t gid) {
+    std::shared_ptr<Pty> p;
+    if (!node(k, guest_path, p)) return false;
+    if (p) set_attr(*p, mode, uid, gid);   // ptmx itself: accepted, nothing kept
+    return true;
+}
+
+bool fset_attr_hook(HostFile& f, int mode, uint32_t uid, uint32_t gid) {
+    if (!f.pty) return false;
+    if (!f.pty->master) set_attr(*f.pty->p, mode, uid, gid);
     return true;
 }
 

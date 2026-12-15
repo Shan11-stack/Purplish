@@ -23,6 +23,7 @@
 
 #include "kern/abi64.h"
 #include "kern/kernel.h"
+#include "kern/pty.h"
 #include "kern/hostio.h"
 #include "kern/guest_abi.h"
 #include "net/net.h"
@@ -440,6 +441,7 @@ Ret sys_sendmsg(Kernel& k, const uint32_t* a) {
                     int h = k.hfd((uint32_t)fds[i]);
                     if (k.trace) fprintf(stderr, "[net] %d SCM_RIGHTS send guest fd %d (host %d)\n", k.task().pid, fds[i], h);
                     if (h < 0) return Ret::fail(EBADF);
+                    if (auto f = k.task().fds.get(fds[i])) pty::note_send(*f);
                     fds[i] = h;
                 }
             }
@@ -486,6 +488,7 @@ Ret sys_recvmsg(Kernel& k, const uint32_t* a) {
                 for (size_t i = 0; i < cnt; i++) {
                     nosigpipe_set(fds[i], false);   // a host dup: the guest flag does not travel
                     int gfd = k.new_fd(fds[i]);
+                    if (auto f = k.task().fds.get(gfd)) pty::note_recv(*f);
                     if (k.trace) fprintf(stderr, "[net] %d SCM_RIGHTS recv host fd %d -> guest fd %d\n", k.task().pid, fds[i], gfd);
                     fds[i] = gfd;
                 }

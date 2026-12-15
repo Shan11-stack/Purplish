@@ -1209,6 +1209,7 @@ Ret sys_mkfifo(Kernel& k, const uint32_t* a) { return do_mkfifo(k, a[0], a[1]); 
 // Mode and owner of overlay files live in the GAttr xattr; changes to rootfs files are accepted and dropped
 // (chown copies small regular files up, as utimes does).
 Ret sys_chmod(Kernel& k, const uint32_t* a) {
+    if (pty::set_attr_hook(k, k.str(a[0]), (int)(a[1] & 07777), 0xffffffffu, 0xffffffffu)) return Ret::ok(0);
     std::string h = k.hpath(a[0]);
     if (access(h.c_str(), F_OK) < 0) return Ret::fail(ENOENT);
     if (in_overlay(k, h)) { attr_change(h, -1, a[1] & 07777, -1, -1); k.vfs.note_mode(h, -1, a[1]); }
@@ -1229,6 +1230,7 @@ static std::string fd_attr_path(Kernel& k, const HostFile& f) {
     return attr_target(k, g, h);
 }
 Ret sys_fchmod(Kernel& k, const uint32_t* a) {
+    if (auto f = k.task().fds.get((int)a[0]); f && pty::fset_attr_hook(*f, (int)(a[1] & 07777), 0xffffffffu, 0xffffffffu)) return Ret::ok(0);
     int fd = k.hfd(a[0]);
     if (fd < 0) return Ret::fail(EBADF);
     if (!fd_in_overlay(k, fd)) return Ret::ok(0);   // rootfs file: accepted, as chmod does
@@ -1241,6 +1243,7 @@ Ret sys_fchmod(Kernel& k, const uint32_t* a) {
 // coreutils' /usr/bin/chown.dpkg-new). The owner is stored in the GAttr xattr of overlay files; a small
 // rootfs file is copied up first. uid/gid of -1 keep the value.
 static Ret chown_path(Kernel& k, uint32_t path, bool follow, uint32_t uid, uint32_t gid) {
+    if (pty::set_attr_hook(k, k.str(path), -1, uid, gid)) return Ret::ok(0);
     std::string g, h = k.vfs.resolve(k.str(path), k.task().cwd, follow, &g);
     struct stat st;
     if (lstat(h.c_str(), &st) < 0) return Ret::fail(errno);
@@ -1253,6 +1256,7 @@ Ret sys_lchown(Kernel& k, const uint32_t* a) { return chown_path(k, a[0], false,
 Ret sys_fchown(Kernel& k, const uint32_t* a) {
     auto f = k.task().fds.get((int)a[0]);
     if (!f || f->fd < 0) return Ret::fail(EBADF);
+    if (pty::fset_attr_hook(*f, -1, a[1], a[2])) return Ret::ok(0);
     if (fd_in_overlay(k, f->fd)) attr_change("", f->fd, -1, (int32_t)a[1], (int32_t)a[2]);
     return Ret::ok(0);
 }
