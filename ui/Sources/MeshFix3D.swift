@@ -10,18 +10,26 @@ enum MeshFix3D {
     /// into the bevels round it): matte, that never showed; as reflective glass it drew streaks and an X across the
     /// bezel. Every triangle lying flat in the front plane gets the plane's normal; bevels, the Home hole's
     /// countersink and the sides keep theirs. `space` is model space (front -Y).
-    static func flatFront(_ node: SCNNode, in space: SCNNode) -> SCNGeometry? {
+    static func flatFront(_ node: SCNNode, in space: SCNNode) -> SCNGeometry? { flatPlane(node, in: space, side: -1) }
+
+    /// Flat back: as flatFront, for the plane at the back (model +Y). The iPod touch 5G's aluminium back has
+    /// triangles up to 2.3 units long whose corner normals lean up to 7.5° into the back roll: its reflections
+    /// came out as long streaks and bent bands.
+    static func flatBack(_ node: SCNNode, in space: SCNNode) -> SCNGeometry? { flatPlane(node, in: space, side: 1) }
+
+    /// Triangles lying flat in the outermost plane on `side` (-1 front, +1 back; model Y) get the plane's normal.
+    private static func flatPlane(_ node: SCNNode, in space: SCNNode, side: Float) -> SCNGeometry? {
         guard let m = Unrolled(node) else { return node.geometry }
         let P = m.positions.map { p -> SIMD3<Float> in
             let w = node.convertPosition(SCNVector3(p.x, p.y, p.z), to: space); return SIMD3(Float(w.x), Float(w.y), Float(w.z))
         }
-        let front = P.min(by: { $0.y < $1.y })?.y ?? 0
-        let fv = node.convertVector(SCNVector3(0, -1, 0), from: space)
+        let front = P.map { $0.y * side }.max() ?? 0   // the plane's distance out along `side`
+        let fv = node.convertVector(SCNVector3(0, PlatformFloat(side), 0), from: space)
         let flat = simd_normalize(SIMD3<Float>(Float(fv.x), Float(fv.y), Float(fv.z)))
         var changed = 0
         let out = m.normals { el, t in
             let p = (0..<3).map { P[m.corners[el][t + $0][m.pi]] }
-            guard p.allSatisfy({ $0.y < front + 0.002 }) else { return nil }
+            guard p.allSatisfy({ $0.y * side > front - 0.002 }) else { return nil }
             let fn = simd_cross(p[1] - p[0], p[2] - p[0])
             guard simd_length(fn) > 0, abs(simd_normalize(fn).y) > 0.9994 else { return nil }   // within 2° of flat
             for c in 0..<3 where simd_dot(simd_normalize(m.normal(el, t + c)), flat) < 0.9994 { changed += 1 }

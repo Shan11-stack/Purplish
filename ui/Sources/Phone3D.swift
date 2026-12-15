@@ -766,14 +766,15 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         // only light is the glass's own Fresnel reflection (~4% face-on, rising at grazing angles). The USD materials'
         // roughness/metalness (maps or values) made the reflection a broad grey haze; reset them so it stays sharp and
         // the black stays black. Copied per node: the 5's material is shared with its body and home button.
-        // White fronts (iPhone 4 / 4S / 5 white, 5s silver/gold: front_panel_white) keep their own white material; they only get
-        // the flat-glass normals.
+        // White fronts (iPhone 4 / 4S / 5 white, 5s silver/gold: front_panel_white; iPod touch 5G but slate: front_glass
+        // with Glass_White) keep their own white material; they only get the flat-glass normals.
         let frontGlass: Set<String> = ["FrontGlass_Black", "FrontPanel", "LCD_Mask", "front_glass", "black_front_002", "front"]
         let whiteFront: Set<String> = ["front_panel_white"]
         phone.enumerateHierarchy { n, _ in
             guard let name = n.name, frontGlass.contains(name) || whiteFront.contains(name), n.geometry != nil else { return }
             n.geometry = MeshFix3D.flatFront(n, in: phone)   // flat glass: no smoothed-in edge normals (2G streaks)
-            guard !whiteFront.contains(name), let geo = n.geometry else { return }
+            let white = whiteFront.contains(name) || n.geometry?.materials.contains { $0.name == "Glass_White" } == true
+            guard !white, let geo = n.geometry else { return }
             geo.materials = geo.materials.map { m in
                 let c = m.copy() as! SCNMaterial
                 c.lightingModel = .physicallyBased
@@ -832,6 +833,9 @@ final class Phone3DController: NSObject, SCNSceneRendererDelegate {
         phone.enumerateHierarchy { n, _ in
             if let nm = n.name, smooth[name]?.contains(nm) == true, n.geometry != nil { n.geometry = MeshFix3D.autoSmooth(n) }
         }
+        // iPod touch 5G: the aluminium back's flat triangles carry normals leaning into the back roll (streaky
+        // reflections); give them the back plane's normal (MeshFix3D.flatBack).
+        if name.hasPrefix("ipodtouch5g"), let body = geometryNode(phone, "Body") { body.geometry = MeshFix3D.flatBack(body, in: phone) }
         Light3D.dither(phone)   // no banding in the glass's gradients (Light3D.swift); last, so it covers every material
         return (phone, display, keys)
     }
