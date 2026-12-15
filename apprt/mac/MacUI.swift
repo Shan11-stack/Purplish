@@ -93,12 +93,10 @@ struct MacSettingsView: View {
 private struct DeviceSettingsTab: View {
     @EnvironmentObject var m: EmuModel
     var body: some View {
-        NavigationStack {   // Files opens in it
-            Form {
-                DeviceOptionsSection()
-            }
-            .formStyle(.grouped)
+        Form {
+            DeviceOptionsSection()
         }
+        .formStyle(.grouped)
     }
 }
 
@@ -206,6 +204,38 @@ final class StageWindow: NSWindow {
 
 /// The app's window. Its size follows the phone: width = the phone's (its points per millimetre kept across device
 /// switches), height = the phone, plus the panel area while the picker shows, plus the bar.
+/// Files (ui/Sources/Files.swift) in a window of its own, one per iOS version; opening it again brings it forward.
+/// The SwiftUI toolbar and title are bridged into the window (back button, folder name).
+@MainActor final class FilesWindowController: NSObject, NSWindowDelegate {
+    static let shared = FilesWindowController()
+    private var windows: [String: NSWindow] = [:]
+
+    func open(_ m: EmuModel, profile: String, name: String) {
+        if let w = windows[profile] { w.makeKeyAndOrderFront(nil); return }
+        let root = NavigationStack { FilesEntry(profile: profile, name: name) }
+            .environmentObject(m)
+            .frame(minWidth: 460, minHeight: 360)
+        let hc = NSHostingController(rootView: root)
+        hc.sceneBridgingOptions = [.toolbars, .title]
+        let w = NSWindow(contentViewController: hc)
+        w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        w.toolbarStyle = .unified
+        w.title = "\(name) Files"
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.setContentSize(NSSize(width: 640, height: 560))
+        w.center()
+        w.setFrameAutosaveName("Purplish Files")
+        windows[profile] = w
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ n: Notification) {
+        guard let w = n.object as? NSWindow else { return }
+        windows = windows.filter { $0.value !== w }
+    }
+}
+
 @MainActor final class StageWindowController: NSObject, NSWindowDelegate {
     static let shared = StageWindowController()
     static let barH: CGFloat = 52

@@ -67,6 +67,10 @@ struct FilesBrowser: View {
     }
 }
 
+/// Mac: Files opens in a window of its own (apprt/mac/MacUI.swift FilesWindowController sets this), with the
+/// profile and a name for its title. nil (iPhone): Files is a page in the settings stack.
+@MainActor enum FilesWindow { static var open: ((_ profile: String, _ name: String) -> Void)? }
+
 /// Files of one profile's iOS, or a note when this app has no guest filesystem to show.
 struct FilesEntry: View {
     @EnvironmentObject var m: EmuModel
@@ -142,6 +146,9 @@ struct FolderPage: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar { toolbar }
+        #if os(macOS)
+        .safeAreaInset(edge: .bottom, spacing: 0) { macBar }
+        #endif
         .task(id: s.revision) { await reload() }
         .refreshable { await reload() }
         .dropDestination(for: URL.self) { urls, _ in add(urls); return !urls.isEmpty }
@@ -215,7 +222,19 @@ struct FolderPage: View {
         Button(role: .destructive) { deleting = e } label: { Label("Delete", systemImage: "trash") }
     }
 
+    private var canAdd: Bool { s.busy == nil && loadError == nil }
+    private func moveHereDisabled(_ mv: GuestFileEntry) -> Bool {
+        FilesSession.parent(mv.path) == path || path == mv.path || path.hasPrefix(mv.path + "/") || loadError != nil || s.busy != nil
+    }
+    private func moveHere(_ mv: GuestFileEntry) {
+        let to = FilesSession.join(path, mv.name)
+        s.moving = nil
+        s.run("Moving \(mv.name)…") { try $0.move(mv.path, to: to) }
+    }
+
+    /// iPhone: Add in the navigation bar, Move Here in the bottom bar.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        #if os(iOS)
         ToolbarItem(placement: .primaryAction) {
             if s.busy != nil {
                 ProgressView().controlSize(.small)
@@ -228,26 +247,49 @@ struct FolderPage: View {
             }
         }
         if let mv = s.moving {
-            ToolbarItem(placement: movePlacement) {
+            ToolbarItem(placement: .bottomBar) {
                 HStack {
                     Button("Cancel") { s.moving = nil }
-                    Button("Move “\(mv.name)” Here") {
-                        let to = FilesSession.join(path, mv.name)
-                        s.moving = nil
-                        s.run("Moving \(mv.name)…") { try $0.move(mv.path, to: to) }
-                    }
-                    .disabled(FilesSession.parent(mv.path) == path || path == mv.path || path.hasPrefix(mv.path + "/") || loadError != nil)
+                    Spacer()
+                    Button("Move “\(mv.name)” Here") { moveHere(mv) }.disabled(moveHereDisabled(mv))
                 }
             }
         }
-    }
-    private var movePlacement: ToolbarItemPlacement {
-        #if os(iOS)
-        .bottomBar
         #else
-        .automatic
+        ToolbarItem(placement: .primaryAction) { EmptyView() }
         #endif
     }
+
+    #if os(macOS)
+    /// Mac: the actions in a bar under the list, as Finder-style windows have them.
+    private var macBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 8) {
+                if let mv = s.moving {
+                    Text("Moving “\(mv.name)”: open the folder to put it in.").foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Button("Cancel") { s.moving = nil }
+                    Button("Move Here") { moveHere(mv) }.disabled(moveHereDisabled(mv)).keyboardShortcut(.defaultAction)
+                } else {
+                    Button { importing = true } label: { Label("Add Files…", systemImage: "doc.badge.plus") }.disabled(!canAdd)
+                    Button { newName = ""; naming = .newFolder } label: { Label("New Folder", systemImage: "folder.badge.plus") }
+                        .disabled(!canAdd)
+                    Spacer()
+                    if let busy = s.busy {
+                        ProgressView().controlSize(.small)
+                        Text(busy).foregroundStyle(.secondary).lineLimit(1)
+                    } else {
+                        Text("Drop files here to add them.").foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+        .background(.bar)
+    }
+    #endif
 
     private var namingTitle: String { if case .rename = naming { return "Rename" }; return "New Folder" }
     private var namingAction: String { if case .rename = naming { return "Rename" }; return "Create" }

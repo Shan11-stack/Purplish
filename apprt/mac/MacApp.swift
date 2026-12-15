@@ -93,6 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.startView = .fit
         m.displayMode = .fit
         StageWindowController.shared.open(m)
+        FilesWindow.open = { [weak m] profile, name in
+            guard let m else { return }
+            FilesWindowController.shared.open(m, profile: profile, name: name)
+        }
         flushPending()
     }
 
@@ -165,6 +169,10 @@ struct DeviceCommands: Commands {
             Button("Volume Up") { tap(.volUp) }.keyboardShortcut(.upArrow, modifiers: .command).disabled(!up)
             Button("Volume Down") { tap(.volDown) }.keyboardShortcut(.downArrow, modifiers: .command).disabled(!up)
             Button(m.silent ? "Ring" : "Silent") { m.toggleRinger() }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(!up)
+            Divider()
+            Button("Files…") { FilesWindow.open?(m.profile, "\(m.deviceName) \(m.firmware(of: m.device).title)") }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(m.phase == .installing || m.phase == .priming || m.phase == .needRootfs)
             Divider()
             Button("Power On \(m.deviceName)") { m.start() }
                 .keyboardShortcut("r", modifiers: .command)

@@ -236,22 +236,25 @@ struct DeviceOptionsSection: View {
 
     var body: some View {
         Section {
+#if os(macOS)
+            if let open = FilesWindow.open, m.backend.guestFiles(m.profile) != nil {
+                LabeledContent {
+                    Button("Open…") { open(m.profile, "\(m.deviceName) \(m.firmware(of: m.device).title)") }.disabled(wipeBusy)
+                } label: {
+                    Text("Files")
+                    Text("Add, move and delete files in iOS \(m.osVersion), in a window of their own.")
+                }
+            }
+            macRows
+#else
             if m.backend.guestFiles(m.profile) != nil {
                 NavigationLink {
                     FilesEntry(profile: m.profile, name: m.deviceName)
                 } label: {
-#if os(macOS)
-                    Text("Files")
-                    Text("Add, move and delete files in iOS \(m.osVersion).")
-#else
                     Label("Files", systemImage: "folder")
-#endif
                 }
                 .disabled(wipeBusy)
             }
-#if os(macOS)
-            macRows
-#else
             Button(role: .destructive) { if !erased { confirmErase = true } } label: {
                 HStack {
                     Label("Reset Device", systemImage: "arrow.counterclockwise").opacity(erased ? 0.4 : 1)
@@ -624,9 +627,13 @@ struct StorageVersionPage: View {
                      + ((st.sizes[item.id]?.precompiled ?? 0) > 0 ? " Precompiled Code is translated system code kept so iOS starts faster." : ""))
             }
             Section {
-                NavigationLink {
-                    FilesEntry(profile: item.firmware.profile, name: name)
-                } label: { Label("Files", systemImage: "folder") }
+                if let open = FilesWindow.open {
+                    Button { open(item.firmware.profile, name) } label: { Label("Open Files…", systemImage: "folder") }
+                } else {
+                    NavigationLink {
+                        FilesEntry(profile: item.firmware.profile, name: name)
+                    } label: { Label("Files", systemImage: "folder") }
+                }
             }
             .disabled(busy)
             Section {
