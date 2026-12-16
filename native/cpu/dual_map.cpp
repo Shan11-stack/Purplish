@@ -258,6 +258,7 @@ extern "C" void dynarmic_jit_pressure_stats(unsigned long long* reclaims, unsign
                                             unsigned long long* bails);
 extern "C" void dynarmic_set_shared_cap(size_t bytes);    // A32 shared-cache space cap (0 = none)
 extern "C" unsigned long long dynarmic_jit_sc_overflow();  // shared-cache blocks put in task spaces past the cap
+extern "C" void dynarmic_jit_site_stats(unsigned long long* fills, unsigned long long* never, unsigned long long* unlinks, unsigned long long* relinks);
 
 namespace {
 
@@ -541,6 +542,10 @@ struct Pool {
                             secs(), live / 1048576.0, hw() / 1048576.0, size >> 20, freed.size(), largest / 1048576.0, dynarmic_jit_far_links(),
                             tails / 1048576.0, dynarmic_jit_tail_waste() / 1048576.0, sc / 1048576.0, dynarmic_jit_sc_overflow(), nt, task / 1048576.0,
                             rc, rb / 1048576.0, af, sm, bl, given_bytes / 1048576.0, refaulted, gov_level.load(), gov_refusals);
+                    unsigned long long sf = 0, sn = 0, su = 0, sr = 0;
+                    dynarmic_jit_site_stats(&sf, &sn, &su, &sr);
+                    if (sf | sn)
+                        fprintf(stderr, "[jit] dispatch sites: %llu filled, %llu never, ptr unlinked %llu, relinked %llu\n", sf, sn, su, sr);
                     size_t s64 = 0, t64 = 0, nt64 = 0, th64 = 0, nth64 = 0;
                     dynarmic_jit_space_stats64(&s64, &t64, &nt64, &th64, &nth64);
                     if (s64 | t64 | th64)

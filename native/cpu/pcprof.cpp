@@ -212,7 +212,7 @@ void run(const std::string& out_path, int secs) {
                     "write_memory_8", "write_memory_16", "write_memory_32", "write_memory_64", "write_memory_128",
                     "wrapped_write_memory_8", "wrapped_write_memory_16", "wrapped_write_memory_32", "wrapped_write_memory_64", "wrapped_write_memory_128",
                     "exclusive_write_memory_8", "exclusive_write_memory_16", "exclusive_write_memory_32", "exclusive_write_memory_64", "exclusive_write_memory_128",
-                    "call_svc", "exception_raised", "dc_raised", "ic_raised", "isb_raised", "get_cntpct", "add_ticks", "get_ticks_remaining"};
+                    "call_svc", "exception_raised", "dc_raised", "ic_raised", "isb_raised", "get_cntpct", "add_ticks", "get_ticks_remaining", "page_table_slow_path", "return_to_dispatcher_set_pc", "fast_dispatch_fill"};
                 const unsigned hi = (unsigned)(d & 0xffff);
                 fprintf(f, "   jit   %5u %5.1f%%  dynarmic helper %s (%s space)\n", bb[i].first, 100.0 * bb[i].first / c,
                         hi < sizeof kHelper / sizeof *kHelper ? kHelper[hi] : "?", bb[i].second.second ? "shared" : "task");
