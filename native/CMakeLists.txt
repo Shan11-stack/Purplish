@@ -51,6 +51,7 @@ ios_user_target(ios-user
     cpu/dynarmic_a64.cpp
     cpu/jit_pcache.cpp
     $<$<BOOL:${IOS_USER_DUAL_MAP}>:cpu/dual_map.cpp>
+    $<$<BOOL:${IOS_USER_DUAL_MAP}>:cpu/pcprof.cpp>
     $<$<NOT:$<BOOL:${IOS_USER_SOFTMEM}>>:mem/guest_mem.cpp>
     $<$<BOOL:${IOS_USER_SOFTMEM}>:mem/guest_mem_soft.cpp>
     loader/macho.cpp

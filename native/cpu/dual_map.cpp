@@ -22,6 +22,7 @@
 #include <os/proc.h>
 #include <sys/mman.h>
 #include <TargetConditionals.h>
+void pcprof_start();   // pcprof.cpp: guest-code sampling profiler (Documents/pcprof trigger)
 extern "C" kern_return_t mach_vm_remap_new(vm_map_t, mach_vm_address_t*, mach_vm_size_t, mach_vm_offset_t, int, mach_port_t,
                                            mach_vm_address_t, boolean_t, vm_prot_t*, vm_prot_t*, vm_inherit_t);
 
@@ -910,6 +911,7 @@ void gov_start() {
     static bool started = false;
     if (started) return;
     started = true;
+    pcprof_start();   // pcprof.cpp: idle until Documents/pcprof appears
     if (const char* e = getenv("IOSUSER_JIT_GOVERNOR"); e && atoi(e) == 0) return;
     std::thread([] { pthread_setname_np("jit governor"); gov_loop(); }).detach();
 }
@@ -972,6 +974,11 @@ extern "C" bool purplish_jit_pool_setup_late(void) {
 }
 
 // Pool use for diagnostics (IOSUSER_JIT_STATS); returns false when no pool is in use.
+extern "C" bool purplish_jit_pool_range(uintptr_t* rx, size_t* size) {   // pcprof.cpp
+    *rx = (uintptr_t)g_pool.rx;
+    *size = g_pool.on ? g_pool.size : 0;
+    return g_pool.on;
+}
 extern "C" bool purplish_jit_pool_usage(size_t* live, size_t* high_water, size_t* size) {
     std::lock_guard<std::mutex> g(g_pool.mu);
     if (!g_pool.on) return false;

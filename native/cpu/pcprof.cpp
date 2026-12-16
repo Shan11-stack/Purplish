@@ -1,0 +1,172 @@
+// pcprof: which guest code the JIT time goes to. A sampling profiler for the host app, off until asked.
+//
+// Touch <HOME>/Documents/pcprof (its contents: seconds to sample, default 10) and a thread samples, about once a
+// millisecond, the host PC of every guest thread (host threads named "<pid>.<exe>.<tid>"). Samples inside JIT code
+// are mapped back to their translated block (dynarmic_jit_resolve_pcs) and written to <HOME>/Documents/pcprof.txt:
+// per thread, then the guest PCs with the most samples (block entry PC + host offset into the block, shared-cache
+// space or the task's own). Samples outside JIT code are counted per host image (GL driver, our kernel, libsystem).
+// The trigger file is removed when sampling starts. thread_get_state stops the sampled thread for a moment: the
+// sampled app runs a little slower while it is on.
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <pthread.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+extern "C" void dynarmic_jit_resolve_pcs(const uintptr_t* pcs, size_t n, unsigned long long* desc_out, unsigned* off_out,
+                                         unsigned char* shared_out);
+extern "C" bool purplish_jit_pool_range(uintptr_t* rx, size_t* size);   // dual_map.cpp
+
+namespace {
+
+struct ThreadInfo { thread_act_t port; std::string name; };
+
+std::vector<ThreadInfo> guest_threads() {
+    std::vector<ThreadInfo> out;
+    thread_act_array_t th = nullptr;
+    mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &th, &n) != KERN_SUCCESS) return out;
+    const thread_act_t self = mach_thread_self();
+    for (mach_msg_type_number_t i = 0; i < n; i++) {
+        char nm[64] = {};
+        if (pthread_t p = pthread_from_mach_thread_np(th[i])) pthread_getname_np(p, nm, sizeof nm);
+        // Guest threads: "<pid>.<exe>.<tid>" (cpu/ thread naming)
+        if (th[i] != self && nm[0] >= '0' && nm[0] <= '9' && strchr(nm, '.')) out.push_back({th[i], nm});
+        else mach_port_deallocate(mach_task_self(), th[i]);
+    }
+    mach_port_deallocate(mach_task_self(), self);
+    vm_deallocate(mach_task_self(), (vm_address_t)th, n * sizeof(thread_act_t));
+    return out;
+}
+
+uintptr_t thread_pc(thread_act_t t) {
+#if defined(__arm64__) || defined(__aarch64__)
+    arm_thread_state64_t s;
+    mach_msg_type_number_t c = ARM_THREAD_STATE64_COUNT;
+    if (thread_get_state(t, ARM_THREAD_STATE64, (thread_state_t)&s, &c) != KERN_SUCCESS) return 0;
+    return (uintptr_t)arm_thread_state64_get_pc(s);
+#else
+    (void)t;
+    return 0;
+#endif
+}
+
+std::string image_of(uintptr_t pc) {
+    Dl_info d{};
+    if (pc && dladdr((void*)pc, &d) && d.dli_fname) {
+        const char* b = strrchr(d.dli_fname, '/');
+        std::string r = b ? b + 1 : d.dli_fname;
+        if (d.dli_sname) r += std::string(" ") + d.dli_sname;
+        return r;
+    }
+    return "?";
+}
+
+void run(const std::string& out_path, int secs) {
+    uintptr_t rx = 0;
+    size_t size = 0;
+    purplish_jit_pool_range(&rx, &size);
+    std::unordered_map<std::string, std::unordered_map<uintptr_t, unsigned>> jit;   // thread -> host pc -> samples
+    std::unordered_map<std::string, std::unordered_map<std::string, unsigned>> other; // thread -> image -> samples
+    std::unordered_map<std::string, unsigned> total;
+    std::unordered_map<uintptr_t, std::string> img_cache;
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(secs);
+    auto refresh = std::chrono::steady_clock::now();
+    std::vector<ThreadInfo> ths = guest_threads();
+    unsigned ticks = 0;
+    while (std::chrono::steady_clock::now() < end) {
+        if (std::chrono::steady_clock::now() > refresh + std::chrono::milliseconds(500)) {
+            for (auto& t : ths) mach_port_deallocate(mach_task_self(), t.port);
+            ths = guest_threads();
+            refresh = std::chrono::steady_clock::now();
+        }
+        for (auto& t : ths) {
+            // Only threads that are running now (a blocked thread's PC is its syscall: not CPU time).
+            thread_basic_info_data_t bi;
+            mach_msg_type_number_t c = THREAD_BASIC_INFO_COUNT;
+            if (thread_info(t.port, THREAD_BASIC_INFO, (thread_info_t)&bi, &c) != KERN_SUCCESS || bi.run_state != TH_STATE_RUNNING) continue;
+            const uintptr_t pc = thread_pc(t.port);
+            if (!pc) continue;
+            total[t.name]++;
+            if (pc >= rx && pc < rx + size) jit[t.name][pc]++;
+            else {
+                auto it = img_cache.find(pc);
+                if (it == img_cache.end()) it = img_cache.emplace(pc, image_of(pc)).first;
+                other[t.name][it->second]++;
+            }
+        }
+        ticks++;
+        std::this_thread::sleep_for(std::chrono::microseconds(1000));
+    }
+    for (auto& t : ths) mach_port_deallocate(mach_task_self(), t.port);
+
+    FILE* f = fopen(out_path.c_str(), "w");
+    if (!f) return;
+    fprintf(f, "pcprof: %d s, %u ticks, JIT pool %#lx +%#zx\n", secs, ticks, (unsigned long)rx, size);
+    std::vector<std::pair<unsigned, std::string>> byth;
+    for (auto& [n, c] : total) byth.push_back({c, n});
+    std::sort(byth.rbegin(), byth.rend());
+    for (auto& [c, name] : byth) {
+        unsigned js = 0;
+        for (auto& [pc, k] : jit[name]) js += k;
+        fprintf(f, "\n== %s: %u running samples, %u in JIT code (%.0f%%)\n", name.c_str(), c, js, c ? 100.0 * js / c : 0.0);
+        std::vector<std::pair<unsigned, std::string>> oi;
+        for (auto& [img, k] : other[name]) oi.push_back({k, img});
+        std::sort(oi.rbegin(), oi.rend());
+        for (size_t i = 0; i < oi.size() && i < 15; i++) fprintf(f, "   host %5u %5.1f%%  %s\n", oi[i].first, 100.0 * oi[i].first / c, oi[i].second.c_str());
+        if (!js) continue;
+        std::vector<uintptr_t> pcs;
+        std::vector<unsigned> cnt;
+        for (auto& [pc, k] : jit[name]) { pcs.push_back(pc); cnt.push_back(k); }
+        std::vector<unsigned long long> desc(pcs.size());
+        std::vector<unsigned> off(pcs.size());
+        std::vector<unsigned char> sh(pcs.size());
+        dynarmic_jit_resolve_pcs(pcs.data(), pcs.size(), desc.data(), off.data(), sh.data());
+        std::map<std::pair<unsigned long long, unsigned char>, unsigned> byblock;   // block -> samples
+        for (size_t i = 0; i < pcs.size(); i++) byblock[{desc[i], sh[i]}] += cnt[i];
+        std::vector<std::pair<unsigned, std::pair<unsigned long long, unsigned char>>> bb;
+        for (auto& [k, v] : byblock) bb.push_back({v, k});
+        std::sort(bb.rbegin(), bb.rend());
+        fprintf(f, "   guest blocks: %zu (top 60; pc = block entry, low bit = Thumb)\n", bb.size());
+        for (size_t i = 0; i < bb.size() && i < 60; i++) {
+            const unsigned long long d = bb[i].second.first;
+            fprintf(f, "   guest %5u %5.1f%%  pc %08llx  desc %016llx  %s\n", bb[i].first, 100.0 * bb[i].first / c, d & 0xffffffffull, d,
+                    bb[i].second.second ? "shared" : "task");
+        }
+    }
+    fclose(f);
+    fprintf(stderr, "[pcprof] wrote %s (%u ticks)\n", out_path.c_str(), ticks);
+}
+
+}  // namespace
+
+// Started once the JIT pool is up (dual_map.cpp): polls for the trigger file every second.
+void pcprof_start() {
+    const char* h = getenv("HOME");
+    if (!h) return;
+    const std::string trig = std::string(h) + "/Documents/pcprof", out = std::string(h) + "/Documents/pcprof.txt";
+    std::thread([trig, out] {
+        pthread_setname_np("pcprof");
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            FILE* f = fopen(trig.c_str(), "r");
+            if (!f) continue;
+            int secs = 0;
+            if (fscanf(f, "%d", &secs) != 1 || secs <= 0 || secs > 120) secs = 10;
+            fclose(f);
+            unlink(trig.c_str());
+            fprintf(stderr, "[pcprof] sampling %d s\n", secs);
+            run(out, secs);
+        }
+    }).detach();
+}
