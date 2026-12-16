@@ -67,9 +67,16 @@ static void sigill_handler(int sig, siginfo_t*, void* uc_) {
     const uint32_t word = *reinterpret_cast<const volatile uint32_t*>(pc);
     bool recoverable = g_sigill_retry;
     uint32_t prev = 0;
+    // Compact stubs (`BL helper; .word data`, the BL a relocation NOP until linked): a stale NOP runs into the data
+    // word instead, an undefined encoding for page-table slow paths -> SIGILL with a BL now just before it. Resume
+    // at the BL, as for the BRK above.
+    bool after_bl = false;
     if (sig == SIGTRAP) {
         prev = *reinterpret_cast<const volatile uint32_t*>(pc - 4);
         recoverable = recoverable && word == 0xd4200000u && (prev & 0xfc000000u) == 0x14000000u;
+    } else if ((pc & 0xfff) != 0 && (word & 0x9e000000u) == 0) {   // same page; an undefined (reserved) encoding
+        prev = *reinterpret_cast<const volatile uint32_t*>(pc - 4);
+        after_bl = (prev & 0xfc000000u) == 0x94000000u;
     }
     const bool again = g_sigill_last_pc.exchange(pc) == pc;
     char nm[64] = {0};
@@ -85,7 +92,7 @@ static void sigill_handler(int sig, siginfo_t*, void* uc_) {
         signal(sig, SIG_DFL);   // returning re-executes the instruction: default action, crash report
         return;
     }
-    if (sig == SIGTRAP) uc->uc_mcontext->__ss.__pc = pc -= 4;   // re-run the patched relocation (the B)
+    if (sig == SIGTRAP || after_bl) uc->uc_mcontext->__ss.__pc = pc -= 4;   // re-run the patched relocation (the B / BL)
     sys_icache_invalidate(reinterpret_cast<void*>(pc & ~uint64_t(63)), 128);
 }
 static void install_sigill_handler() {
