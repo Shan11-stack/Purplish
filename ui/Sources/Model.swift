@@ -485,7 +485,7 @@ final class EmuModel: ObservableObject {
                   colors: [DeviceColor(name: "Black & Slate", model: "ipadmini1_slate", swatch: 0x3a3f45, front: 0x0a0a0a),
                            DeviceColor(name: "White & Silver", model: "ipadmini1_white", swatch: 0xd6d8d9, front: 0xf4f4f5)]),
         // iPad 1 (iPad1,1, Wi-Fi): iOS 3.2 (bring-up; iPad only). Black front only (3d/ipad1, from 3d/ipad1/src/apple-ipad.blend).
-        DeviceDef(id: "k48ap", name: "iPad 1", os: "3.2", model: "ipad1", profile: "ios3.2:k48ap", spec: .ipad1, beta: true),
+        DeviceDef(id: "k48ap", name: "iPad", os: "3.2", model: "ipad1", profile: "ios3.2:k48ap", spec: .ipad1, beta: true),
     ]
     let defaultProfile = "ios6.1.3"
     /// The picked device. Switching works while iOS is not running (canSwitchDevice: before the first boot or powered
