@@ -26,11 +26,14 @@
 extern "C" void dynarmic_jit_resolve_pcs(const uintptr_t* pcs, size_t n, unsigned long long* desc_out, unsigned* off_out,
                                          unsigned char* shared_out);
 extern "C" bool purplish_jit_pool_range(uintptr_t* rx, size_t* size);   // dual_map.cpp
+extern "C" void dynarmic_a32_state_peek(const void* state, unsigned* pc, unsigned* lr, unsigned* upper);
+extern "C" unsigned long long dynarmic_jit_far_links();
 extern "C" bool ios_user_guest_image(int pid, uint32_t pc, char* name, size_t n, uint32_t* base);   // main.cpp
 
 namespace {
 
 struct ThreadInfo { thread_act_t port; std::string name; };
+struct Peek { uintptr_t host; unsigned gpc, lr, upper; };
 
 std::vector<ThreadInfo> guest_threads() {
     std::vector<ThreadInfo> out;
@@ -50,11 +53,12 @@ std::vector<ThreadInfo> guest_threads() {
     return out;
 }
 
-uintptr_t thread_pc(thread_act_t t) {
+uintptr_t thread_pc(thread_act_t t, uintptr_t* x28 = nullptr) {
 #if defined(__arm64__) || defined(__aarch64__)
     arm_thread_state64_t s;
     mach_msg_type_number_t c = ARM_THREAD_STATE64_COUNT;
     if (thread_get_state(t, ARM_THREAD_STATE64, (thread_state_t)&s, &c) != KERN_SUCCESS) return 0;
+    if (x28) *x28 = (uintptr_t)s.__x[28];
     return (uintptr_t)arm_thread_state64_get_pc(s);
 #else
     (void)t;
@@ -80,6 +84,7 @@ void run(const std::string& out_path, int secs) {
     std::unordered_map<std::string, std::unordered_map<uintptr_t, unsigned>> jit;   // thread -> host pc -> samples
     std::unordered_map<std::string, std::unordered_map<std::string, unsigned>> other; // thread -> image -> samples
     std::unordered_map<std::string, unsigned> total;
+    std::unordered_map<std::string, std::vector<Peek>> peeks;
     std::unordered_map<uintptr_t, std::string> img_cache;
     auto end = std::chrono::steady_clock::now() + std::chrono::seconds(secs);
     auto refresh = std::chrono::steady_clock::now();
@@ -96,10 +101,19 @@ void run(const std::string& out_path, int secs) {
             thread_basic_info_data_t bi;
             mach_msg_type_number_t c = THREAD_BASIC_INFO_COUNT;
             if (thread_info(t.port, THREAD_BASIC_INFO, (thread_info_t)&bi, &c) != KERN_SUCCESS || bi.run_state != TH_STATE_RUNNING) continue;
-            const uintptr_t pc = thread_pc(t.port);
+            uintptr_t x28 = 0;
+            const uintptr_t pc = thread_pc(t.port, &x28);
             if (!pc) continue;
             total[t.name]++;
-            if (pc >= rx && pc < rx + size) jit[t.name][pc]++;
+            if (pc >= rx && pc < rx + size) {
+                jit[t.name][pc]++;
+                // Guest state (X28 in JIT code): where a dispatcher sample is headed (regs[15]) and LR
+                if (x28 > 0x100000000ull && !(x28 & 7)) {
+                    Peek p{pc, 0, 0, 0};
+                    dynarmic_a32_state_peek((const void*)x28, &p.gpc, &p.lr, &p.upper);
+                    peeks[t.name].push_back(p);
+                }
+            }
             else {
                 auto it = img_cache.find(pc);
                 if (it == img_cache.end()) it = img_cache.emplace(pc, image_of(pc)).first;
@@ -113,7 +127,8 @@ void run(const std::string& out_path, int secs) {
 
     FILE* f = fopen(out_path.c_str(), "w");
     if (!f) return;
-    fprintf(f, "pcprof: %d s, %u ticks, JIT pool %#lx +%#zx\n", secs, ticks, (unsigned long)rx, size);
+    fprintf(f, "pcprof: %d s, %u ticks, JIT pool %#lx +%#zx, far links so far %llu\n", secs, ticks, (unsigned long)rx, size,
+            dynarmic_jit_far_links());
     std::vector<std::pair<unsigned, std::string>> byth;
     for (auto& [n, c] : total) byth.push_back({c, n});
     std::sort(byth.rbegin(), byth.rend());
@@ -166,6 +181,40 @@ void run(const std::string& out_path, int secs) {
             const bool known = ios_user_guest_image(atoi(name.c_str()), gpc, img, sizeof img, &base);
             fprintf(f, "   guest %5u %5.1f%%  pc %08x%s %-7s %s+%#x  (host +%#x max)\n", bb[i].first, 100.0 * bb[i].first / c, gpc,
                     (d >> 32) & 1 ? "T" : " ", bb[i].second.second ? "shared" : "task", img, known ? gpc - base : 0, maxoff[bb[i].second]);
+        }
+        // Dispatcher samples: the guest PC each was headed to (regs[15] is stored before the jump to the dispatcher),
+        // with its most common LR. Tells a missed direct link / RSB miss / plain indirect branch apart.
+        std::vector<Peek>& pk = peeks[name];
+        if (pk.empty()) continue;
+        std::vector<uintptr_t> hp;
+        for (auto& p : pk) hp.push_back(p.host);
+        std::vector<unsigned long long> pd(hp.size());
+        std::vector<unsigned> po(hp.size());
+        std::vector<unsigned char> ps(hp.size());
+        dynarmic_jit_resolve_pcs(hp.data(), hp.size(), pd.data(), po.data(), ps.data());
+        std::map<unsigned long long, std::pair<unsigned, std::map<unsigned, unsigned>>> tgt;   // target -> samples, lr -> n
+        unsigned nd = 0;
+        for (size_t i = 0; i < pk.size(); i++) {
+            if (pd[i] != ((1ull << 63) | 2)) continue;   // return_to_dispatcher
+            nd++;
+            auto& e = tgt[pk[i].gpc | (unsigned long long)(pk[i].upper & 1) << 32];
+            e.first++;
+            e.second[pk[i].lr]++;
+        }
+        std::vector<std::pair<unsigned, unsigned long long>> tv;
+        for (auto& [k, v] : tgt) tv.push_back({v.first, k});
+        std::sort(tv.rbegin(), tv.rend());
+        fprintf(f, "   dispatcher targets: %u samples, %zu distinct (top 40; T = Thumb; lr = most common LR)\n", nd, tv.size());
+        for (size_t i = 0; i < tv.size() && i < 40; i++) {
+            const unsigned g = (unsigned)tv[i].second;
+            unsigned lr = 0, lrn = 0;
+            for (auto& [l, n] : tgt[tv[i].second].second) if (n > lrn) { lr = l; lrn = n; }
+            char img[96] = "?", limg[96] = "?";
+            uint32_t base = 0, lbase = 0;
+            const bool k1 = ios_user_guest_image(atoi(name.c_str()), g, img, sizeof img, &base);
+            const bool k2 = ios_user_guest_image(atoi(name.c_str()), lr & ~1u, limg, sizeof limg, &lbase);
+            fprintf(f, "   disp  %5u %5.1f%%  -> %08x%s %s+%#x   lr %08x %s+%#x (%u/%u)\n", tv[i].first, 100.0 * tv[i].first / c, g,
+                    (tv[i].second >> 32) & 1 ? "T" : " ", img, k1 ? g - base : 0, lr, limg, k2 ? (lr & ~1u) - lbase : 0, lrn, tv[i].first);
         }
     }
     fclose(f);
