@@ -8,7 +8,7 @@
 // Free-team signing: get-task-allow only. PURPLISH_NO_WAIT=1 skips the wait (debugging only).
 //
 // Launch environment (devicectl -e / run.sh):
-//   PURPLISH_POOL_MB   JIT pool size in MB (default: purplish.env, else auto_pool_mb() from RAM; 384 on 8 GB)
+//   PURPLISH_POOL_MB   JIT pool size in MB (default: purplish.env, else auto_pool_mb() from RAM; 512 on 6 GB+)
 //   PURPLISH_IDLE_S    seconds to idle after detach before starting the guest (default 6; time spent waiting
 //                      for the device pick counts toward it)
 //   PURPLISH_AUTOSTART 1 = boot mode starts without waiting for the device pick (test mode and
@@ -1786,7 +1786,11 @@ static int auto_pool_mb(bool is64) {
     // hw.memsize is below the marketed size (8 GB iPhone 16 Pro: ~7.4 GiB), so tiers start at marketed - 1.
     // 64-bit guests (A7 profiles, iOS 7/8): ~90 tasks and a 156 MB shared-cache space at Home.
     if (is64) return gb >= 7 ? 1024 : gb >= 6 ? 512 : gb >= 4 ? 384 : 192;
-    return gb >= 7 ? 768 : gb >= 6 ? 512 : gb >= 2 ? 256 : 128;   // 128 fills up: App Store on a 3 GB 8 Plus, 12 stock apps on iOS 6
+    // 2026-12-16 retune: with the merged block table, alias drop, SC cap and the suspended-app kill, an 8 GB 16 Pro
+    // rarely holds more than ~300 MB of code (Epic Citadel, iOS 6), so 768 only made the iOS 26+ launch prepare (the
+    // debugger dirties the whole pool) and the address-space spread (far links) bigger. 3-4 GB phones were short at
+    // 256: an 8 Plus thrashed reclaim with Epic Citadel suspended + Fruit Ninja, and ran 512 stably.
+    return gb >= 6 ? 512 : gb >= 3 ? 384 : gb >= 2 ? 256 : 128;   // 128 fills up: 12 stock apps on iOS 6
 }
 
 __attribute__((constructor(101))) static void early_ctor(void) {
