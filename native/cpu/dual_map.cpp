@@ -259,6 +259,7 @@ extern "C" void dynarmic_jit_pressure_stats(unsigned long long* reclaims, unsign
 extern "C" void dynarmic_set_shared_cap(size_t bytes);    // A32 shared-cache space cap (0 = none)
 extern "C" unsigned long long dynarmic_jit_sc_overflow();  // shared-cache blocks put in task spaces past the cap
 extern "C" void dynarmic_jit_site_stats(unsigned long long* fills, unsigned long long* never, unsigned long long* unlinks, unsigned long long* relinks);
+extern "C" void dynarmic_jit_par_stats(unsigned long long* out, size_t n);
 
 namespace {
 
@@ -546,6 +547,15 @@ struct Pool {
                     dynarmic_jit_site_stats(&sf, &sn, &su, &sr);
                     if (sf | sn)
                         fprintf(stderr, "[jit] dispatch sites: %llu filled, %llu never, ptr unlinked %llu, relinked %llu\n", sf, sn, su, sr);
+                    // Parallel translation (dynarmic GetOrEmit, PURPLISH_JIT_PAR_EMIT): installed, dropped as duplicates,
+                    // waits for another thread's translation, retranslated under the lock (guest code changed / page
+                    // hooked), locked path (too big / other), verify same / different, scratch buffers.
+                    unsigned long long ps[10] = {};
+                    dynarmic_jit_par_stats(ps, 10);
+                    if (ps[0] | ps[4] | ps[5])
+                        fprintf(stderr, "[jit] par emit: %llu installed, %llu dup, %llu waits, retranslated %llu epoch + %llu hooked, locked %llu big + %llu other, "
+                                        "verify %llu same / %llu DIFFERENT, %llu scratch buffers\n",
+                                ps[0], ps[1], ps[9], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7], ps[8]);
                     size_t s64 = 0, t64 = 0, nt64 = 0, th64 = 0, nth64 = 0;
                     dynarmic_jit_space_stats64(&s64, &t64, &nt64, &th64, &nth64);
                     if (s64 | t64 | th64)
