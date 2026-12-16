@@ -9,6 +9,7 @@
 // sampled app runs a little slower while it is on.
 #include <dlfcn.h>
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -77,6 +78,42 @@ std::string image_of(uintptr_t pc) {
     return "?";
 }
 
+std::string wait_stack(thread_act_t t, std::unordered_map<uintptr_t, std::string>& cache) {
+#if defined(__arm64__) || defined(__aarch64__)
+    arm_thread_state64_t s;
+    mach_msg_type_number_t c = ARM_THREAD_STATE64_COUNT;
+    if (thread_get_state(t, ARM_THREAD_STATE64, (thread_state_t)&s, &c) != KERN_SUCCESS) return "?";
+    std::vector<uintptr_t> pcs{(uintptr_t)arm_thread_state64_get_pc(s), (uintptr_t)arm_thread_state64_get_lr(s)};
+    uintptr_t fp = (uintptr_t)arm_thread_state64_get_fp(s);
+    for (int i = 0; i < 24 && fp && !(fp & 7); i++) {
+        uintptr_t fr[2] = {};
+        mach_vm_size_t got = 0;
+        if (mach_vm_read_overwrite(mach_task_self(), fp, sizeof fr, (mach_vm_address_t)fr, &got) != KERN_SUCCESS) break;
+        if (!fr[1]) break;
+        pcs.push_back(fr[1] & 0x0000000fffffffffull);
+        if (fr[0] <= fp) break;
+        fp = fr[0];
+    }
+    std::string out;
+    int n = 0;
+    for (uintptr_t pc : pcs) {
+        auto it = cache.find(pc);
+        if (it == cache.end()) it = cache.emplace(pc, image_of(pc)).first;
+        std::string nm = it->second;
+        // System frames after the first: skip (the wait primitive is enough), keep our own frames
+        if (n > 0 && (nm.rfind("libsystem_", 0) == 0 || nm.rfind("libc++", 0) == 0 || nm.rfind("libdispatch", 0) == 0)) continue;
+        if (nm.size() > 90) nm.resize(90);
+        if (!out.empty()) out += " < ";
+        out += nm;
+        if (++n >= 8) break;
+    }
+    return out;
+#else
+    (void)t; (void)cache;
+    return "?";
+#endif
+}
+
 void run(const std::string& out_path, int secs) {
     uintptr_t rx = 0;
     size_t size = 0;
@@ -85,6 +122,7 @@ void run(const std::string& out_path, int secs) {
     std::unordered_map<std::string, std::unordered_map<std::string, unsigned>> other; // thread -> image -> samples
     std::unordered_map<std::string, unsigned> total;
     std::unordered_map<std::string, std::vector<Peek>> peeks;
+    std::unordered_map<std::string, std::unordered_map<std::string, unsigned>> waits;   // thread -> stack -> samples
     std::unordered_map<uintptr_t, std::string> img_cache;
     auto end = std::chrono::steady_clock::now() + std::chrono::seconds(secs);
     auto refresh = std::chrono::steady_clock::now();
@@ -100,7 +138,13 @@ void run(const std::string& out_path, int secs) {
             // Only threads that are running now (a blocked thread's PC is its syscall: not CPU time).
             thread_basic_info_data_t bi;
             mach_msg_type_number_t c = THREAD_BASIC_INFO_COUNT;
-            if (thread_info(t.port, THREAD_BASIC_INFO, (thread_info_t)&bi, &c) != KERN_SUCCESS || bi.run_state != TH_STATE_RUNNING) continue;
+            if (thread_info(t.port, THREAD_BASIC_INFO, (thread_info_t)&bi, &c) != KERN_SUCCESS) continue;
+            if (bi.run_state != TH_STATE_RUNNING) {
+                // Blocked: where (host stack, frame-pointer walk; reads go through vm_read_overwrite so a stale
+                // frame cannot fault). Grouped by the first frames inside Purplish.
+                waits[t.name][wait_stack(t.port, img_cache)]++;
+                continue;
+            }
             uintptr_t x28 = 0;
             const uintptr_t pc = thread_pc(t.port, &x28);
             if (!pc) continue;
@@ -181,6 +225,14 @@ void run(const std::string& out_path, int secs) {
             const bool known = ios_user_guest_image(atoi(name.c_str()), gpc, img, sizeof img, &base);
             fprintf(f, "   guest %5u %5.1f%%  pc %08x%s %-7s %s+%#x  (host +%#x max)\n", bb[i].first, 100.0 * bb[i].first / c, gpc,
                     (d >> 32) & 1 ? "T" : " ", bb[i].second.second ? "shared" : "task", img, known ? gpc - base : 0, maxoff[bb[i].second]);
+        }
+        {
+            unsigned nw = 0;
+            std::vector<std::pair<unsigned, std::string>> wv;
+            for (auto& [k, v] : waits[name]) { wv.push_back({v, k}); nw += v; }
+            std::sort(wv.rbegin(), wv.rend());
+            fprintf(f, "   blocked samples: %u (top 12 host stacks)\n", nw);
+            for (size_t i = 0; i < wv.size() && i < 12; i++) fprintf(f, "   wait  %5u  %s\n", wv[i].first, wv[i].second.c_str());
         }
         // Dispatcher samples: the guest PC each was headed to (regs[15] is stored before the jump to the dispatcher),
         // with its most common LR. Tells a missed direct link / RSB miss / plain indirect branch apart.
