@@ -9,7 +9,6 @@
 // sampled app runs a little slower while it is on.
 #include <dlfcn.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -87,8 +86,8 @@ std::string wait_stack(thread_act_t t, std::unordered_map<uintptr_t, std::string
     uintptr_t fp = (uintptr_t)arm_thread_state64_get_fp(s);
     for (int i = 0; i < 24 && fp && !(fp & 7); i++) {
         uintptr_t fr[2] = {};
-        mach_vm_size_t got = 0;
-        if (mach_vm_read_overwrite(mach_task_self(), fp, sizeof fr, (mach_vm_address_t)fr, &got) != KERN_SUCCESS) break;
+        vm_size_t got = 0;
+        if (vm_read_overwrite(mach_task_self(), (vm_address_t)fp, sizeof fr, (vm_address_t)fr, &got) != KERN_SUCCESS) break;
         if (!fr[1]) break;
         pcs.push_back(fr[1] & 0x0000000fffffffffull);
         if (fr[0] <= fp) break;
