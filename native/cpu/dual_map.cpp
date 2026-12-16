@@ -829,8 +829,26 @@ void gov_loop() {
     clk::time_point last_drop = clk::now();
     bool drop_on = drop_secs > 0;
     if (drop_on) fprintf(stderr, "[jitgov] RW alias drop every %ld s\n", drop_secs);
+    // Pool full with a suspended app: close it (what jetsam does to background apps). A suspended app's code can't be
+    // reclaimed (its threads sit in syscalls made from it), so dynarmic's reclaim empties idle daemon and helper
+    // spaces instead, which then translate again: iPhone 8 Plus, Epic Citadel suspended + Fruit Ninja, pool at
+    // 252/256 MB, 0-60 fps swings. Here (not in dynarmic, which holds space locks) at most once per 3 s.
+    unsigned long long seen_fail = 0;
+    clk::time_point last_pool_kill{};
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        if (g_gov_kill) {
+            unsigned long long rc, rb, af, sm, bl;
+            dynarmic_jit_pressure_stats(&rc, &rb, &af, &sm, &bl);
+            const auto t = clk::now();
+            if (af > seen_fail && t - last_pool_kill > std::chrono::seconds(3)) {
+                seen_fail = af;
+                if (g_gov_kill(true)) {
+                    last_pool_kill = t;
+                    fprintf(stderr, "[jitgov] JIT pool full: closed a suspended app (%llu failed allocations so far)\n", af);
+                }
+            }
+        }
         const long a = gov_avail_mb();
         if (a <= 0) { if (level) { level = 0; g_pool.gov_level.store(0); } prev = 0; continue; }
         // Largest drop in one tick: the margins below must stay well above it (game loads, GL allocations).
