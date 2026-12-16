@@ -26,6 +26,7 @@
 extern "C" void dynarmic_jit_resolve_pcs(const uintptr_t* pcs, size_t n, unsigned long long* desc_out, unsigned* off_out,
                                          unsigned char* shared_out);
 extern "C" bool purplish_jit_pool_range(uintptr_t* rx, size_t* size);   // dual_map.cpp
+extern "C" bool ios_user_guest_image(int pid, uint32_t pc, char* name, size_t n, uint32_t* base);   // main.cpp
 
 namespace {
 
@@ -137,11 +138,15 @@ void run(const std::string& out_path, int secs) {
         std::vector<std::pair<unsigned, std::pair<unsigned long long, unsigned char>>> bb;
         for (auto& [k, v] : byblock) bb.push_back({v, k});
         std::sort(bb.rbegin(), bb.rend());
-        fprintf(f, "   guest blocks: %zu (top 60; pc = block entry, low bit = Thumb)\n", bb.size());
+        fprintf(f, "   guest blocks: %zu (top 60; pc = block entry, T = Thumb)\n", bb.size());
         for (size_t i = 0; i < bb.size() && i < 60; i++) {
             const unsigned long long d = bb[i].second.first;
-            fprintf(f, "   guest %5u %5.1f%%  pc %08llx  desc %016llx  %s\n", bb[i].first, 100.0 * bb[i].first / c, d & 0xffffffffull, d,
-                    bb[i].second.second ? "shared" : "task");
+            char img[96] = "?";
+            uint32_t base = 0;
+            const uint32_t gpc = (uint32_t)(d & 0xffffffffull);
+            const bool known = ios_user_guest_image(atoi(name.c_str()), gpc, img, sizeof img, &base);
+            fprintf(f, "   guest %5u %5.1f%%  pc %08x%s %-7s %s+%#x\n", bb[i].first, 100.0 * bb[i].first / c, gpc, (d >> 32) & 1 ? "T" : " ",
+                    bb[i].second.second ? "shared" : "task", img, known ? gpc - base : 0);
         }
     }
     fclose(f);

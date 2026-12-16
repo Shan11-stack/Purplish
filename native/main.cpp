@@ -173,6 +173,13 @@ extern "C" void ios_user_pool_line(char* buf, size_t n) {
              p.released_host_pages * (p.host_page / 4096) * mb, p.chunks);
 }
 
+// pcprof (cpu/pcprof.cpp): the guest image holding `pc` in task `pid`, from that task's dyld all_image_infos
+// (32-bit tasks). Writes "<file name>" and the image's load address; false if not found.
+static std::function<bool(int, uint32_t, char*, size_t, uint32_t*)> g_guest_image;
+extern "C" bool ios_user_guest_image(int pid, uint32_t pc, char* name, size_t n, uint32_t* base) {
+    return g_guest_image && g_guest_image(pid, pc, name, n, base);
+}
+
 static void poolstat_glue(const char* tag) {   // script poolstat / pressure: pool use + this process's footprint
     char b[256];
     ios_user_pool_line(b, sizeof b);
@@ -838,6 +845,45 @@ int main(int argc, char** argv) {
 #endif
     g_host_pressure = [](const char* why) { return s_pool_k->relieve_memory_pressure(why); };
     g_net_resume = [] { net::network_resume(*s_pool_k); };
+    g_guest_image = [](int pid, uint32_t pc, char* name, size_t n, uint32_t* base) -> bool {
+        kern::Kernel& kk = *s_pool_k;
+        const uint32_t info = kk.dyld_info_addr.load();
+        if (!info) return false;
+        std::lock_guard<std::mutex> lk(kk.ipc.mu);
+        kern::Task* t = kk.find_task(pid);
+        if (!t || !t->mem) return false;
+        const mem::GuestMem& m = *t->mem;
+        uint32_t hdr[3] = {};   // version, infoArrayCount, infoArray
+        if (!m.read(info, hdr, sizeof hdr) || !hdr[2] || hdr[1] > 4096) return false;
+        for (uint32_t i = 0; i < hdr[1]; i++) {
+            uint32_t e[3] = {};   // imageLoadAddress, imageFilePath, imageFileModDate
+            if (!m.read(hdr[2] + i * 12, e, sizeof e) || pc < e[0]) continue;
+            // __TEXT size from the image's load commands
+            uint32_t mh[7] = {};
+            if (!m.read(e[0], mh, sizeof mh) || mh[0] != 0xfeedface) continue;
+            uint32_t lc = e[0] + 28, text = 0;
+            for (uint32_t c = 0; c < mh[4] && c < 128; c++) {
+                uint32_t cmd[2] = {};
+                if (!m.read(lc, cmd, sizeof cmd) || cmd[1] < 8) break;
+                if (cmd[0] == 1) {   // LC_SEGMENT
+                    char seg[16] = {};
+                    uint32_t vm[2] = {};
+                    m.read(lc + 8, seg, 16);
+                    m.read(lc + 24, vm, sizeof vm);   // vmaddr, vmsize
+                    if (!strncmp(seg, "__TEXT", 16)) { text = vm[1]; break; }
+                }
+                lc += cmd[1];
+            }
+            if (!text || pc >= e[0] + text) continue;
+            char path[256] = {};
+            m.read(e[1], path, sizeof path - 1);
+            const char* b = strrchr(path, '/');
+            snprintf(name, n, "%s", b ? b + 1 : path);
+            *base = e[0];
+            return true;
+        }
+        return false;
+    };
     k.registry->load_device_tree(devicetree);
     net::wifi::attach(k);   // net/: entitlement lookups by pid (AppleMobileFileIntegrity)
     cpu::Context ctx;
