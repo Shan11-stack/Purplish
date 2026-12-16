@@ -1,4 +1,6 @@
-// tlsshim.dylib: TLS 1.3 / 1.2 for old iOS guests (iOS 4.x: SecureTransport stops at TLS 1.0, which most servers now refuse).
+// tlsshim.dylib: TLS 1.3 / 1.2 for old iOS guests. iOS 4.x SecureTransport stops at TLS 1.0, which most servers now refuse;
+// iOS 6 has TLS 1.2 but old ciphers and roots. iOS 6 CFNetwork creates and configures its contexts with Security's private
+// "_SSL*" functions (Mach-O "__SSLNewContext"), so those are hooked too.
 // Inserted into apps (DYLD_INSERT_LIBRARIES via IOSUSER_EXEC_ENV). Its constructor rebinds CFNetwork's lazy/non-lazy
 // pointers to Security's SSL* functions (and SecTrustEvaluate) to the ones below, which run mbedTLS over CFNetwork's
 // own I/O callbacks. Only CFNetwork is rebound: lockdown, AFC, EAP and PrintKit keep Apple's SecureTransport.
@@ -59,7 +61,7 @@ enum {
     errSSLClientCertRequested = -9842, paramErr = -50,
 };
 enum { kSSLIdle, kSSLHandshake, kSSLConnected, kSSLClosed, kSSLAborted };
-enum { kSSLProtocolUnknown = 0, kSSLProtocol3 = 2, kTLSProtocol1 = 4, kSSLProtocolAll = 6 };
+enum { kSSLProtocolUnknown = 0, kSSLProtocol3 = 2, kTLSProtocol1 = 4, kSSLProtocolAll = 6, kTLSProtocol11 = 7, kTLSProtocol12 = 8 };
 enum { kSSLSessionOptionBreakOnServerAuth = 0, kSSLSessionOptionBreakOnCertRequested = 1 };
 enum { kSecTrustResultProceed = 1, kSecTrustResultUnspecified = 4, kSecTrustResultRecoverableTrustFailure = 5 };
 
@@ -76,6 +78,23 @@ static SecPolicyRef (*p_SecPolicyCreateSSL)(Boolean, CFStringRef);
 static OSStatus (*p_SecTrustCreateWithCertificates)(CFTypeRef, CFTypeRef, SecTrustRef*);
 static OSStatus (*p_SecTrustEvaluate)(SecTrustRef, SecTrustResultType*);
 static CFStringRef (*p_CFStringCreateWithBytes)(CFAllocatorRef, const uint8_t*, CFIndex, uint32_t, Boolean);
+// Contexts are CF objects, as iOS 5+ SecureTransport's are, so a caller may CFRetain/CFRelease one.
+typedef struct { uintptr_t isa; uint8_t info[4]; } CFRuntimeBase;
+typedef struct {
+    CFIndex version;
+    const char* className;
+    void (*init)(CFTypeRef);
+    CFTypeRef (*copy)(CFAllocatorRef, CFTypeRef);
+    void (*finalize)(CFTypeRef);
+    Boolean (*equal)(CFTypeRef, CFTypeRef);
+    unsigned long (*hash)(CFTypeRef);
+    CFStringRef (*copyFormattingDesc)(CFTypeRef, const void*);
+    CFStringRef (*copyDebugDesc)(CFTypeRef);
+} CFRuntimeClass;
+static unsigned long (*p__CFRuntimeRegisterClass)(const CFRuntimeClass*);
+static void* (*p__CFRuntimeCreateInstance)(CFAllocatorRef, unsigned long, CFIndex, unsigned char*);
+static unsigned long g_ctx_type;
+static int g_tls12;   // the OS's SecureTransport knows TLS 1.2 (iOS 5+)
 
 #include <sys/time.h>
 mbedtls_ms_time_t mbedtls_ms_time(void) {
@@ -147,6 +166,7 @@ static void global_init(void) {
 // ---- Contexts ----
 #define CTX_MAGIC 0x544c5331u   // "TLS1"
 struct TlsCtx {
+    CFRuntimeBase base;
     uint32_t magic;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
@@ -194,7 +214,7 @@ static int bio_recv(void* p, unsigned char* buf, size_t len) {
 static OSStatus my_SSLNewContext(Boolean isServer, SSLContextRef* out) {
     if (!out) return paramErr;
     if (isServer) return errSSLInternal;   // CFNetwork client streams only
-    SSLContextRef c = calloc(1, sizeof *c);
+    SSLContextRef c = p__CFRuntimeCreateInstance(NULL, g_ctx_type, (CFIndex)(sizeof *c - sizeof c->base), NULL);
     if (!c) return errSSLInternal;
     c->magic = CTX_MAGIC;
     c->verify = 1;
@@ -204,14 +224,19 @@ static OSStatus my_SSLNewContext(Boolean isServer, SSLContextRef* out) {
     return noErr;
 }
 
-static OSStatus my_SSLDisposeContext(SSLContextRef c) {
-    if (!ctx_ok(c)) return paramErr;
+static void ctx_finalize(CFTypeRef cf) {
+    SSLContextRef c = (SSLContextRef)cf;
     mbedtls_ssl_free(&c->ssl);
     mbedtls_ssl_config_free(&c->conf);
     if (c->cert) p_CFRelease(c->cert);
     free(c->peer_id);
     c->magic = 0;
-    free(c);
+}
+static const CFRuntimeClass kCtxClass = { .className = "TlsShimContext", .finalize = ctx_finalize };
+
+static OSStatus my_SSLDisposeContext(SSLContextRef c) {
+    if (!ctx_ok(c)) return paramErr;
+    p_CFRelease(c);
     return noErr;
 }
 
@@ -252,25 +277,42 @@ static OSStatus my_SSLGetPeerDomainName(SSLContextRef c, char* name, size_t* len
     *len = c->hostlen;
     return noErr;
 }
-// Protocol limits from the caller are ignored: mbedTLS negotiates TLS 1.3 or 1.2. Reported as TLS 1.0 (the newest the
-// iOS 4 callers know).
+// Protocol limits from the caller are ignored: mbedTLS negotiates TLS 1.3 or 1.2. Reported as the newest the OS's callers
+// know: TLS 1.2 where SecureTransport has it, else TLS 1.0.
+#define NEWEST (g_tls12 ? kTLSProtocol12 : kTLSProtocol1)
 static OSStatus my_SSLSetProtocolVersionEnabled(SSLContextRef c, int p, Boolean on) {
     (void)p; (void)on;
     return ctx_ok(c) ? noErr : paramErr;
 }
 static OSStatus my_SSLGetProtocolVersionEnabled(SSLContextRef c, int p, Boolean* on) {
     if (!ctx_ok(c) || !on) return paramErr;
-    *on = (p == kTLSProtocol1 || p == kSSLProtocolAll);
+    *on = (p == kTLSProtocol1 || p == kSSLProtocolAll || (g_tls12 && (p == kTLSProtocol11 || p == kTLSProtocol12)));
     return noErr;
 }
 static OSStatus my_SSLGetProtocolVersion(SSLContextRef c, int* p) {
     if (!ctx_ok(c) || !p) return paramErr;
-    *p = kTLSProtocol1;
+    *p = NEWEST;
     return noErr;
 }
 static OSStatus my_SSLGetNegotiatedProtocolVersion(SSLContextRef c, int* p) {
     if (!ctx_ok(c) || !p) return paramErr;
-    *p = c->state == kSSLConnected ? kTLSProtocol1 : kSSLProtocolUnknown;
+    *p = c->state == kSSLConnected ? NEWEST : kSSLProtocolUnknown;
+    return noErr;
+}
+static OSStatus my_SSLSetProtocolVersionMin(SSLContextRef c, int p) { (void)p; return ctx_ok(c) ? noErr : paramErr; }
+static OSStatus my_SSLSetProtocolVersionMax(SSLContextRef c, int p) { (void)p; return ctx_ok(c) ? noErr : paramErr; }
+static OSStatus my_SSLSetDiffieHellmanParams(SSLContextRef c, const void* p, size_t len) {
+    (void)p; (void)len;
+    return ctx_ok(c) ? noErr : paramErr;
+}
+static OSStatus my_SSLGetDiffieHellmanParams(SSLContextRef c, const void** p, size_t* len) {
+    if (!ctx_ok(c) || !p || !len) return paramErr;
+    *p = NULL; *len = 0;
+    return noErr;
+}
+static OSStatus my_SSLGetClientSideAuthenticate(SSLContextRef c, int* a) {
+    if (!ctx_ok(c) || !a) return paramErr;
+    *a = 0;   // kNeverAuthenticate
     return noErr;
 }
 #define BOOL_SETTER(fn, field) \
@@ -510,7 +552,7 @@ static OSStatus my_SecTrustEvaluate(SecTrustRef t, SecTrustResultType* result) {
     for (int i = 0; i < 64; i++) if (t && g_trusted[i] == t) ours = 1;
     pthread_mutex_unlock(&g_tmu);
     if (ours && result && (s != noErr || (*result != kSecTrustResultProceed && *result != kSecTrustResultUnspecified))) {
-        if (g_trace) tlog("tlsshim: SecTrustEvaluate: verified chain passes (iOS 4 said %d)", s ? (int)s : (int)*result);
+        if (g_trace) tlog("tlsshim: SecTrustEvaluate: verified chain passes (the OS said %d)", s ? (int)s : (int)*result);
         *result = kSecTrustResultUnspecified;
         return noErr;
     }
@@ -520,6 +562,7 @@ static OSStatus my_SecTrustEvaluate(SecTrustRef t, SecTrustResultType* result) {
 // ---- Rebinding CFNetwork's pointers ----
 struct Hook { const char* name; void* repl; void* orig; };
 #define H(n) {#n, (void*)my_##n, NULL}
+#define HP(n) {"_" #n, (void*)my_##n, NULL}   // Security's private twin of a function
 static struct Hook g_hooks[] = {
     H(SSLNewContext), H(SSLDisposeContext), H(SSLSetIOFuncs), H(SSLSetConnection), H(SSLGetConnection),
     H(SSLSetPeerDomainName), H(SSLGetPeerDomainNameLength), H(SSLGetPeerDomainName),
@@ -530,6 +573,11 @@ static struct Hook g_hooks[] = {
     H(SSLGetClientCertificateState), H(SSLSetPeerID), H(SSLGetPeerID), H(SSLGetSessionState),
     H(SSLCopyDistinguishedNames), H(SSLGetBufferedReadSize), H(SSLHandshake), H(SSLRead), H(SSLWrite),
     H(SSLClose), H(SSLCopyPeerCertificates), H(SSLCopyPeerTrust), H(SecTrustEvaluate),
+    // iOS 6 CFNetwork
+    H(SSLSetProtocolVersionMin), H(SSLSetProtocolVersionMax), H(SSLGetClientSideAuthenticate),
+    HP(SSLNewContext), HP(SSLDisposeContext), HP(SSLCopyPeerCertificates), HP(SSLSetEnableCertVerify),
+    HP(SSLSetAllowsAnyRoot), HP(SSLSetAllowsExpiredCerts), HP(SSLSetAllowsExpiredRoots), HP(SSLGetProtocolVersion),
+    HP(SSLGetProtocolVersionEnabled), HP(SSLSetDiffieHellmanParams), HP(SSLGetDiffieHellmanParams),
 };
 
 struct mach_header { uint32_t magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags; };
@@ -545,8 +593,9 @@ const struct mach_header* _dyld_get_image_header(uint32_t);
 intptr_t _dyld_get_image_vmaddr_slide(uint32_t);
 const char* _dyld_get_image_name(uint32_t);
 
-// Every SSL* function Security exports (iOS 4.3.3, plus two from later versions). If CFNetwork imports one the
-// shim does not replace, Apple's code would get a shim context: then nothing is rebound.
+// Every function Security exports that takes a context (iOS 4.3.3 and 6.1.3). If CFNetwork imports one the shim does not
+// replace, Apple's code would get a shim context: then nothing is rebound. SSLContextGetTypeID is left out on purpose:
+// CFNetwork only uses it to recognise a context the app made itself.
 static const char* const kAllSsl[] = {
     "SSLAddDistinguishedName", "SSLClose", "SSLCopyDistinguishedNames", "SSLCopyPeerCertificates", "SSLCopyPeerTrust",
     "SSLDisposeContext", "SSLGetAllowAnonymousCiphers", "SSLGetAllowsAnyRoot", "SSLGetAllowsExpiredCerts",
@@ -565,6 +614,17 @@ static const char* const kAllSsl[] = {
     "SSLSetIOFuncs", "SSLSetPeerDomainName", "SSLSetPeerID", "SSLSetProtocolVersion", "SSLSetProtocolVersionEnabled",
     "SSLSetRsaBlinding", "SSLSetSessionCacheTimeout", "SSLSetSessionOption", "SSLSetTrustedRoots", "SSLWrite",
     "SSLCreateContext", "SSLSetSessionConfig",   // later iOS versions
+    "SSLCreateContextWithRecordFuncs", "SSLGetClientSideAuthenticate", "SSLGetDatagramWriteSize",
+    "SSLGetMaxDatagramRecordSize", "SSLGetNumberOfSignatureAlgorithms", "SSLGetProtocolVersionMax",
+    "SSLGetProtocolVersionMin", "SSLGetSignatureAlgorithms", "SSLSetDatagramHelloCookie", "SSLSetMaxDatagramRecordSize",
+    "SSLSetProtocolVersionMax", "SSLSetProtocolVersionMin", "SSLSetRecordContext",
+    // private (iOS 6)
+    "_SSLCopyPeerCertificates", "_SSLDisposeContext", "_SSLGetAllowsAnyRoot", "_SSLGetAllowsExpiredCerts",
+    "_SSLGetAllowsExpiredRoots", "_SSLGetDiffieHellmanParams", "_SSLGetEnableCertVerify", "_SSLGetPeerCertificates",
+    "_SSLGetProtocolVersion", "_SSLGetProtocolVersionEnabled", "_SSLGetRsaBlinding", "_SSLGetTrustedRoots",
+    "_SSLNewContext", "_SSLNewDatagramContext", "_SSLSetAllowsAnyRoot", "_SSLSetAllowsExpiredCerts",
+    "_SSLSetAllowsExpiredRoots", "_SSLSetDiffieHellmanParams", "_SSLSetEnableCertVerify", "_SSLSetProtocolVersion",
+    "_SSLSetProtocolVersionEnabled", "_SSLSetRsaBlinding", "_SSLSetTrustedRoots",
 };
 static void* g_unhooked[sizeof kAllSsl / sizeof kAllSsl[0]];
 
@@ -613,16 +673,17 @@ __attribute__((constructor)) static void tlsshim_init(void) {
     p_kCFTypeArrayCallBacks = dlsym(cf, "kCFTypeArrayCallBacks");
     R(sec, SecCertificateCreateWithData); R(sec, SecPolicyCreateSSL); R(sec, SecTrustCreateWithCertificates);
     R(sec, SecTrustEvaluate);
+    R(cf, _CFRuntimeRegisterClass); R(cf, _CFRuntimeCreateInstance);
     if (!p_CFDataCreate || !p_CFArrayCreateMutable || !p_CFArrayAppendValue || !p_CFArrayGetCount || !p_CFRelease ||
         !p_CFRetain || !p_CFStringCreateWithBytes || !p_kCFTypeArrayCallBacks || !p_SecCertificateCreateWithData ||
-        !p_SecPolicyCreateSSL || !p_SecTrustCreateWithCertificates || !p_SecTrustEvaluate) {
+        !p_SecPolicyCreateSSL || !p_SecTrustCreateWithCertificates || !p_SecTrustEvaluate || !p__CFRuntimeRegisterClass ||
+        !p__CFRuntimeCreateInstance) {
         tlog("tlsshim: missing CoreFoundation/Security symbols, off");
         return;
     }
-    for (size_t h = 0; h < sizeof g_hooks / sizeof g_hooks[0]; h++) {
-        g_hooks[h].orig = dlsym(sec, g_hooks[h].name);
-        if (!g_hooks[h].orig) { tlog("tlsshim: no %s in Security, off", g_hooks[h].name); return; }
-    }
+    // A function this OS lacks stays NULL: CFNetwork cannot import it.
+    for (size_t h = 0; h < sizeof g_hooks / sizeof g_hooks[0]; h++) g_hooks[h].orig = dlsym(sec, g_hooks[h].name);
+    g_tls12 = dlsym(sec, "SSLSetProtocolVersionMax") != NULL;
     for (size_t u = 0; u < sizeof kAllSsl / sizeof kAllSsl[0]; u++) {
         int hooked = 0;
         for (size_t h = 0; h < sizeof g_hooks / sizeof g_hooks[0]; h++) hooked |= !strcmp(kAllSsl[u], g_hooks[h].name);
@@ -637,6 +698,8 @@ __attribute__((constructor)) static void tlsshim_init(void) {
     const struct mach_header* mh = _dyld_get_image_header((uint32_t)cfn);
     intptr_t slide = _dyld_get_image_vmaddr_slide((uint32_t)cfn);
     if (rebind_image(mh, slide, 0)) return;
+    g_ctx_type = p__CFRuntimeRegisterClass(&kCtxClass);
+    if (!g_ctx_type) return;
     int n = rebind_image(mh, slide, 1);
     if (g_trace) tlog("tlsshim: %d CFNetwork pointers rebound", n);
 }

@@ -8,6 +8,7 @@
 #   dsc.py <cache> calls <image-substr> <targets,> <stub_lo> <stub_hi>
 #                                                  Thumb-2 BL/BLX scan: direct calls to targets vs calls into stubs
 #   dsc.py <cache> checkimports <dylib>            the dylib's imports missing from libSystem's images + libgcc_s
+# Security's private SSL functions are Mach-O __SSL*: an "_SSL" prefix misses them (iOS 6 CFNetwork uses them).
 # Run with python3 -I. Read-only.
 import struct, sys, mmap
 

@@ -619,8 +619,8 @@ static void set_exec_rule(const std::string& rule, bool on) {
 static void set_app_compat_env(bool on) {
     set_exec_rule("/mobile/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/appcompat.dylib", on);
 }
-// TLS 1.3/1.2 for iOS 4.x (apprt/ios/guest/tls/tlsshim.c): its SecureTransport stops at TLS 1.0, which most HTTPS servers
-// refuse. tlsshim.dylib, inserted into every app (system and user: "/Applications/" matches both), runs CFNetwork's
+// TLS 1.3/1.2 for iOS 4.x and 6.x (apprt/ios/guest/tls/tlsshim.c): their SecureTransport is too old for many HTTPS
+// servers (TLS 1.0 on 4, old ciphers and roots on 6). tlsshim.dylib, inserted into every app (system and user: "/Applications/" matches both), runs CFNetwork's
 // TLS on mbedTLS with today's root list. Seeded every boot; the rule is set or cleared every boot like appcompat's.
 static const char* const kTlsShimRule = "/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/tlsshim.dylib";
 static void seed_app_compat(const std::string& ov) {
@@ -638,7 +638,7 @@ static void seed_app_compat(const std::string& ov) {
 
 static void seed_tls_shim(const std::string& ov) {
     std::string dylib = guest_resource(@"tlsshim");
-    if (dylib.empty()) { LOG("no tlsshim.dylib in this build (apprt/ios/guest not built): iOS 4 HTTPS stays TLS 1.0"); return; }
+    if (dylib.empty()) { LOG("no tlsshim.dylib in this build (apprt/ios/guest not built): HTTPS stays with the OS's own TLS"); return; }
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(ov + "/usr/lib/purplish", ec);
@@ -678,6 +678,7 @@ static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     // armv6 guest (iPod touch 2G, iPhone/3G): tlsshim and jbme are armv7 only, so dyld would kill what they are put in.
     const bool armv6 = ipa_macho_armv6_only(pkg + "/rootfs/usr/sbin/syslogd");
     if (om == "4" && !armv6) { seed_tls_shim(ov); seed_jbme(ov); }
+    if (is_ios6()) seed_tls_shim(ov);
     if (om != "2"&& om != "3" && om != "4" && om != "5" && !is_ios6()) { LOG("iOS %s: app installs and app fixes are off (iOS 2-6 only for now)", om.c_str()); return false; }
     if (is_ios6()) seed_app_compat(ov);
     // armv6 guests: the armv6 builds (armv6fix.py). iPhone OS 1/2 always are.
