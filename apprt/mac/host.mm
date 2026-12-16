@@ -345,10 +345,10 @@ static void set_exec_rule(const std::string& rule, bool on) {
 static void set_app_compat_env(bool on) {
     set_exec_rule("/mobile/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/appcompat.dylib", on);
 }
-// TLS 1.3/1.2 for iOS 4.x and 6.x (apprt/ios/guest/tls/tlsshim.c), as on the iPhone (apprt/ios/main.mm seed_tls_shim).
+// TLS 1.3/1.2 for iOS 3.1.x (tlsshim-armv6), 4.x and 6.x (apprt/ios/guest/tls/tlsshim.c), as on the iPhone (apprt/ios/main.mm seed_tls_shim).
 static const char* const kTlsShimRule = "/Applications/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/tlsshim.dylib";
-static void seed_tls_shim(const std::string& ov) {
-    NSString* dylib = [NSBundle.mainBundle pathForResource:@"tlsshim" ofType:@"guest"];
+static void seed_tls_shim(const std::string& ov, NSString* res = @"tlsshim") {
+    NSString* dylib = [NSBundle.mainBundle pathForResource:res ofType:@"guest"];
     if (!dylib) { LOG("no tlsshim.dylib in this build: HTTPS stays with the OS's own TLS"); return; }
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -402,8 +402,10 @@ static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
         seed_tls_shim(ov);
         seed_jbme(ov, @"jbme");
     }
-    if (const ipsw::Firmware* f3 = ipsw::known_firmware(profile_name()); f3 && !strncmp(f3->version, "3.1", 3))
+    if (const ipsw::Firmware* f3 = ipsw::known_firmware(profile_name()); f3 && !strncmp(f3->version, "3.1", 3)) {
+        seed_tls_shim(ov, @"tlsshim-armv6");
         seed_jbme(ov, @"jbme-armv6");
+    }
     if (const ipsw::Firmware* f6 = ipsw::known_firmware(profile_name()); f6 && f6->version[0] == '6' && f6->version[1] == '.') {
         seed_app_compat(ov);
         seed_tls_shim(ov);

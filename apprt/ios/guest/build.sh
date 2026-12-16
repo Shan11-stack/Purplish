@@ -40,7 +40,7 @@ xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdl
 # Compiled against the SDK's C headers (types only), linked against the stub libSystem like the others. Skipped, with
 # a warning, without the mbedtls checkout (tools/fetch-external-sources.sh): the other helpers do not need it.
 root=$(cd "$here/../../.." && pwd)
-mb="$root/external-sources/mbedtls"
+mb="${MBEDTLS_SRC:-$root/external-sources/mbedtls}"   # MBEDTLS_SRC: a checkout elsewhere (worktrees have none)
 if [ -f "$mb/library/ssl_tls.c" ]; then
   sdk=$(xcrun --sdk iphoneos --show-sdk-path)
   to="$out/tlsobj"; mkdir -p "$to"
@@ -55,8 +55,22 @@ if [ -f "$mb/library/ssl_tls.c" ]; then
   xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -dynamiclib -Wl,-dead_strip \
     -install_name /usr/lib/purplish/tlsshim.dylib "$to/tlsshim.o.main" "$to"/*.o -L"$here" -lSystem -lgcc_s.1 \
     -o "$out/tlsshim.dylib"
+  # tlsshim.armv6.dylib: the same for iOS 3.1.x (armv6 boards too), linked as the armv6 helpers above are.
+  to6="$out/tlsobj6"; mkdir -p "$to6"
+  tcc6() { xcrun -sdk iphoneos clang -target armv6-apple-ios3.0 -isysroot "$sdk" -mno-thumb -ffixed-r9 -O2 -w \
+    -fno-stack-protector -D_FORTIFY_SOURCE=0 -I"$mb/include" -I"$to" -DMBEDTLS_CONFIG_FILE="\"$here/tls/mbedtls_config.h\"" "$@"; }
+  for c in "$mb"/library/*.c; do
+    o="$to6/$(basename "$c" .c).o"
+    [ "$o" -nt "$c" ] && [ "$o" -nt "$here/tls/mbedtls_config.h" ] || { tcc6 -c "$c" -o "$o" && python3 "$here/armv6fix.py" obj "$o"; }
+  done
+  tcc6 -c "$here/tls/tlsshim.c" -o "$to6/tlsshim.o.main"
+  python3 "$here/armv6fix.py" obj "$to6/tlsshim.o.main"
+  xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -dynamiclib -Wl,-dead_strip \
+    -install_name /usr/lib/purplish/tlsshim.dylib "$to6/tlsshim.o.main" "$to6"/*.o -L"$here" -lSystem -lgcc_s.1 \
+    -o "$out/tlsshim.armv6.dylib"
+  python3 "$here/armv6fix.py" bin "$out/tlsshim.armv6.dylib"
 else
-  rm -f "$out/tlsshim.dylib"
+  rm -f "$out/tlsshim.dylib" "$out/tlsshim.armv6.dylib"
   echo "build.sh: warning: no $mb (tools/fetch-external-sources.sh): no tlsshim.dylib, iOS 4 HTTPS stays TLS 1.0" >&2
 fi
 command -v ldid >/dev/null || { echo "build.sh: ldid not found (brew install ldid): appinstalld needs its entitlement" >&2; exit 1; }
@@ -66,5 +80,6 @@ ldid -S"$here/appinstalld.entitlements" "$out/appinstalld"
 ldid -S"$here/appinstalld.entitlements" "$out/appinstalld.armv6"
 ldid -S "$out/appcompat.dylib"
 [ ! -f "$out/tlsshim.dylib" ] || ldid -S "$out/tlsshim.dylib"
+[ ! -f "$out/tlsshim.armv6.dylib" ] || ldid -S "$out/tlsshim.armv6.dylib"
 ldid -S "$out/jbme.dylib"
 ldid -S "$out/jbme.armv6.dylib"
