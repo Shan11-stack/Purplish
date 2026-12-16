@@ -134,19 +134,38 @@ void run(const std::string& out_path, int secs) {
         std::vector<unsigned char> sh(pcs.size());
         dynarmic_jit_resolve_pcs(pcs.data(), pcs.size(), desc.data(), off.data(), sh.data());
         std::map<std::pair<unsigned long long, unsigned char>, unsigned> byblock;   // block -> samples
-        for (size_t i = 0; i < pcs.size(); i++) byblock[{desc[i], sh[i]}] += cnt[i];
+        std::map<std::pair<unsigned long long, unsigned char>, unsigned> maxoff;   // block -> largest host offset sampled
+        for (size_t i = 0; i < pcs.size(); i++) {
+            byblock[{desc[i], sh[i]}] += cnt[i];
+            unsigned& m = maxoff[{desc[i], sh[i]}];
+            m = std::max(m, off[i]);
+        }
         std::vector<std::pair<unsigned, std::pair<unsigned long long, unsigned char>>> bb;
         for (auto& [k, v] : byblock) bb.push_back({v, k});
         std::sort(bb.rbegin(), bb.rend());
         fprintf(f, "   guest blocks: %zu (top 60; pc = block entry, T = Thumb)\n", bb.size());
         for (size_t i = 0; i < bb.size() && i < 60; i++) {
             const unsigned long long d = bb[i].second.first;
+            if (d >> 63) {
+                static const char* const kHelper[] = {"run_code", "step_code", "return_to_dispatcher", "return_from_run_code",
+                    "read_memory_8", "read_memory_16", "read_memory_32", "read_memory_64", "read_memory_128",
+                    "wrapped_read_memory_8", "wrapped_read_memory_16", "wrapped_read_memory_32", "wrapped_read_memory_64", "wrapped_read_memory_128",
+                    "exclusive_read_memory_8", "exclusive_read_memory_16", "exclusive_read_memory_32", "exclusive_read_memory_64", "exclusive_read_memory_128",
+                    "write_memory_8", "write_memory_16", "write_memory_32", "write_memory_64", "write_memory_128",
+                    "wrapped_write_memory_8", "wrapped_write_memory_16", "wrapped_write_memory_32", "wrapped_write_memory_64", "wrapped_write_memory_128",
+                    "exclusive_write_memory_8", "exclusive_write_memory_16", "exclusive_write_memory_32", "exclusive_write_memory_64", "exclusive_write_memory_128",
+                    "call_svc", "exception_raised", "dc_raised", "ic_raised", "isb_raised", "get_cntpct", "add_ticks", "get_ticks_remaining"};
+                const unsigned hi = (unsigned)(d & 0xffff);
+                fprintf(f, "   jit   %5u %5.1f%%  dynarmic helper %s (%s space)\n", bb[i].first, 100.0 * bb[i].first / c,
+                        hi < sizeof kHelper / sizeof *kHelper ? kHelper[hi] : "?", bb[i].second.second ? "shared" : "task");
+                continue;
+            }
             char img[96] = "?";
             uint32_t base = 0;
             const uint32_t gpc = (uint32_t)(d & 0xffffffffull);
             const bool known = ios_user_guest_image(atoi(name.c_str()), gpc, img, sizeof img, &base);
-            fprintf(f, "   guest %5u %5.1f%%  pc %08x%s %-7s %s+%#x\n", bb[i].first, 100.0 * bb[i].first / c, gpc, (d >> 32) & 1 ? "T" : " ",
-                    bb[i].second.second ? "shared" : "task", img, known ? gpc - base : 0);
+            fprintf(f, "   guest %5u %5.1f%%  pc %08x%s %-7s %s+%#x  (host +%#x max)\n", bb[i].first, 100.0 * bb[i].first / c, gpc,
+                    (d >> 32) & 1 ? "T" : " ", bb[i].second.second ? "shared" : "task", img, known ? gpc - base : 0, maxoff[bb[i].second]);
         }
     }
     fclose(f);
