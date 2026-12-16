@@ -5,6 +5,8 @@
 // "<permille> <state>\n" (state: loading | installing | done | failed); SpringBoard's half of jbme.c shows it as a
 // downloading Cydia icon. Then a marker for appinstalld, which runs Cydia's boot job as root (uicache: the Home icon)
 // and writes "installing" / "done".
+// iOS 3 (2.0, progress shown in Safari's own alerts): Safari leaves inbox/jbme-hold while its "Downloading..." bar
+// fills, so the unpack waits for it, and inbox/jbme-cancel (its Cancel) stops the install before the unpack.
 #pragma once
 #include "ipsw.h"
 #include <atomic>
@@ -14,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unistd.h>
 
 namespace jbme {
 
@@ -38,13 +41,19 @@ inline bool start(const std::string& ov, const std::string& rootfs, const std::s
     std::thread([=, &mu] {
         std::string err;
         bool ok = true;
+        const std::string inbox = ov + "/private/var/mobile/Media/Purplish/inbox";
+        auto cancelled = [&] { return access((inbox + "/jbme-cancel").c_str(), F_OK) == 0; };
         {
             std::lock_guard<std::mutex> lk(mu);
             if (!ipsw::overlay_jailbroken(ov)) {
                 int last = -1;
                 auto step = [&](int p) { if (p / 20 != last / 20) { put_progress(ov, p, "loading"); last = p; } };
                 ok = ipsw::fetch_bootstrap(ipsw::cydia_bootstrap_ios6(), src, tarball,
-                                           [&](uint64_t d, uint64_t n) { step(n ? (int)(300 * d / n) : 0); return true; }, &err);
+                                           [&](uint64_t d, uint64_t n) { step(n ? (int)(300 * d / n) : 0); return !cancelled(); }, &err);
+                if (ok) put_progress(ov, 300, "loading");   // downloaded (or cached: no progress calls)
+                for (int k = 0; ok && k < 240 && access((inbox + "/jbme-hold").c_str(), F_OK) == 0 && !cancelled(); k++)
+                    usleep(250000);
+                if (ok && cancelled()) { ok = false; err = "cancelled"; }
                 if (ok) {
                     ipsw::JailbreakOptions o;
                     o.tarball = tarball; o.rootfs = rootfs; o.overlay = ov;
@@ -61,7 +70,6 @@ inline bool start(const std::string& ov, const std::string& rootfs, const std::s
             put_progress(ov, 0, "failed");
         } else {
             put_progress(ov, 850, "loading");
-            std::string inbox = ov + "/private/var/mobile/Media/Purplish/inbox";
             std::error_code ec;
             std::filesystem::create_directories(inbox, ec);
             if (FILE* f = fopen((inbox + "/jbme-post").c_str(), "w")) fclose(f);
