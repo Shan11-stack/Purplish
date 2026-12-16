@@ -16,6 +16,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/ucontext.h>
+#include <sys/sysctl.h>
 #endif
 
 #include <dynarmic/interface/A32/a32.h>
@@ -624,6 +625,28 @@ static std::unique_ptr<A32::Jit> new_jit(A&&... a) {
     }
 }
 
+// Inline LDREX/STREX (dynarmic emit_arm64_memory.cpp, page-table mode): same monitor protocol as the callbacks, without
+// the call. PURPLISH_JIT_INLINE_EXCL / IOSUSER_JIT_INLINE_EXCL=0: call out as before. The host CAS is CASAL with
+// FEAT_LSE, else LDAXR/STLXR loops (ARMv8.0, A11); PURPLISH_JIT_EXCL_LSE=0/1 forces the choice (tests).
+static const char* env2(const char* a, const char* b) { const char* e = getenv(a); return e ? e : getenv(b); }
+static bool inline_excl_enabled() {
+    static const bool on = [] { const char* e = env2("PURPLISH_JIT_INLINE_EXCL", "IOSUSER_JIT_INLINE_EXCL"); return !e || atoi(e) != 0; }();
+    return on;
+}
+static bool host_has_lse() {
+    static const bool lse = [] {
+        if (const char* e = env2("PURPLISH_JIT_EXCL_LSE", "IOSUSER_JIT_EXCL_LSE")) return atoi(e) != 0;
+        int v = 0;
+        size_t n = sizeof(v);
+        if (sysctlbyname("hw.optional.arm.FEAT_LSE", &v, &n, nullptr, 0) == 0) return v != 0;
+        v = 0;
+        n = sizeof(v);
+        if (sysctlbyname("hw.optional.armv8_1_atomics", &v, &n, nullptr, 0) == 0) return v != 0;
+        return false;
+    }();
+    return lse;
+}
+
 static bool share_enabled() {
     static const bool on = [] {
         // Default on everywhere. Per-thread code caches made every new guest thread recompile all the code it ran:
@@ -672,7 +695,9 @@ void DynarmicA32::setup(mem::GuestMem& m) {
     }
 #endif
     cfg.global_monitor = &global_monitor().m;
-    cfg.processor_id = gslot_;
+    cfg.processor_id = gslot_;   // cur_slot() on this Jit's thread: the inline exclusives use this id's reservation
+    cfg.inline_exclusive_access = inline_excl_enabled();
+    cfg.inline_exclusive_lse = host_has_lse();
     cfg.enable_cycle_counting = stats::on;   // IOSUSER_STATS: count guest instructions (AddTicks)
     cfg.define_unpredictable_behaviour = true;
     cp15_ = std::make_shared<Cp15>();
