@@ -252,17 +252,30 @@ static BOOL responds(id o, const char* sel) {
 static void turn_to_icon(void) {
     id app = msg0((id)objc_getClass("UIApplication"), "sharedApplication");
     id ctl = msg0((id)objc_getClass("SBIconController"), "sharedInstance");
-    if (!responds(app, "_accessibilityFrontMostApplication") || !responds(ctl, "listContainingIcon:") ||
-        !responds(ctl, "indexOfIconList:") || !responds(ctl, "currentIconListIndex") ||
-        !responds(ctl, "scrollToIconListAtIndex:animate:")) { home_ticks = 25; return; }
+    // The Home screen's pages are the root folder's icon lists (iOS 4.3: SBRootFolder, from SBIconModel).
+    id model = msg0((id)objc_getClass("SBIconModel"), "sharedInstance");
+    id root = responds(model, "rootFolder") ? msg0(model, "rootFolder") : 0;
+    if (!responds(app, "_accessibilityFrontMostApplication") || !responds(root, "listContainingIcon:") ||
+        !responds(root, "indexOfIconList:") || !responds(ctl, "currentIconListIndex") ||
+        !responds(ctl, "scrollToIconListAtIndex:animate:")) {
+        say("[jbme] this SpringBoard has no page lookup: Home screen not turned to Cydia\n");
+        home_ticks = 25;
+        return;
+    }
     if (msg0(app, "_accessibilityFrontMostApplication")) { home_ticks = 0; return; }   // an app (Safari) is still in front
     if (++home_ticks < 5) return;
-    id list = objc_msgSend(ctl, sel_registerName("listContainingIcon:"), icon);
-    if (!list) return;
-    int want = ((int (*)(id, SEL, id))objc_msgSend)(ctl, sel_registerName("indexOfIconList:"), list);
+    // SpringBoard's page index changes only when the scroll animation ends: a turn gets a second to land before
+    // the page is checked again (each re-issued scroll restarted the animation, a judder).
+    static int turned_at;
+    if (home_ticks == 5) turned_at = 0;
+    if (turned_at && home_ticks - turned_at < 10) return;
+    id list = objc_msgSend(root, sel_registerName("listContainingIcon:"), icon);
+    if (!list) { if (home_ticks == 5) say("[jbme] Cydia's icon is on no Home screen page yet\n"); return; }
+    int want = ((int (*)(id, SEL, id))objc_msgSend)(root, sel_registerName("indexOfIconList:"), list);
     int now = ((int (*)(id, SEL))objc_msgSend)(ctl, sel_registerName("currentIconListIndex"));
     if (want < 0 || want > 64 || want == now) return;   // NSNotFound: not on an icon page (the dock)
     ((void (*)(id, SEL, int, BOOL))objc_msgSend)(ctl, sel_registerName("scrollToIconListAtIndex:animate:"), want, 1);
+    turned_at = home_ticks;
     char line[96];
     snprintf(line, sizeof line, "[jbme] Home screen page %d -> %d (Cydia's)\n", now, want);
     say(line);
