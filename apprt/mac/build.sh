@@ -93,6 +93,7 @@ if command -v ldid >/dev/null && "$ROOT/apprt/ios/guest/build.sh" "$GUEST"; then
   cp "$GUEST/syslogd-wrap.armv6" "$R/syslogd-wrap-armv6.guest"
   cp "$GUEST/appcompat.dylib" "$R/appcompat.guest"
   cp "$GUEST/jbme.dylib" "$R/jbme.guest"
+  cp "$GUEST/jbme.armv6.dylib" "$R/jbme-armv6.guest"            # JailbreakMe 2.0, iOS 3.1.x
   if [ -f "$GUEST/tlsshim.dylib" ]; then cp "$GUEST/tlsshim.dylib" "$R/tlsshim.guest"; else rm -f "$R/tlsshim.guest"; fi
 else
   echo "warning: guest helpers not built (needs ldid): the app is built without IPA installs" >&2

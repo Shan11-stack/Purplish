@@ -67,7 +67,7 @@ else()
 endif()
 if(LDID)
     add_custom_command(OUTPUT "${GUEST_OUT}/appinstalld.guest" "${GUEST_OUT}/syslogd-wrap.guest" "${GUEST_OUT}/appcompat.guest" "${GUEST_OUT}/jbme.guest"
-                              "${GUEST_OUT}/appinstalld-armv6.guest" "${GUEST_OUT}/syslogd-wrap-armv6.guest" ${TLS_OUT}
+                              "${GUEST_OUT}/appinstalld-armv6.guest" "${GUEST_OUT}/syslogd-wrap-armv6.guest" "${GUEST_OUT}/jbme-armv6.guest" ${TLS_OUT}
         COMMAND "${GUEST_DIR}/build.sh" "${GUEST_OUT}"
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/appinstalld.armv6" "${GUEST_OUT}/appinstalld-armv6.guest"
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/syslogd-wrap.armv6" "${GUEST_OUT}/syslogd-wrap-armv6.guest"
@@ -75,6 +75,7 @@ if(LDID)
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/syslogd-wrap" "${GUEST_OUT}/syslogd-wrap.guest"
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/appcompat.dylib" "${GUEST_OUT}/appcompat.guest"
         COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/jbme.dylib" "${GUEST_OUT}/jbme.guest"
+        COMMAND "${GUEST_DIR}/wrap.sh" "${GUEST_OUT}/jbme.armv6.dylib" "${GUEST_OUT}/jbme-armv6.guest"
         ${TLS_WRAP}
         DEPENDS "${GUEST_DIR}/build.sh" "${GUEST_DIR}/wrap.sh" "${GUEST_DIR}/appinstalld.c" "${GUEST_DIR}/syslogd-wrap.c" "${GUEST_DIR}/start.s"
                 "${GUEST_DIR}/start6.s" "${GUEST_DIR}/armv6fix.py"
@@ -83,7 +84,7 @@ if(LDID)
                 "${GUEST_DIR}/tls/tlsshim.c" "${GUEST_DIR}/tls/mbedtls_config.h"
         COMMENT "guest IPA installer (armv7 + armv6) + app compat and TLS shim dylibs (armv7)")
     list(APPEND PKG_RESOURCES "${GUEST_OUT}/appinstalld.guest" "${GUEST_OUT}/syslogd-wrap.guest" "${GUEST_OUT}/appcompat.guest" "${GUEST_OUT}/jbme.guest"
-                              "${GUEST_OUT}/appinstalld-armv6.guest" "${GUEST_OUT}/syslogd-wrap-armv6.guest" ${TLS_OUT})
+                              "${GUEST_OUT}/appinstalld-armv6.guest" "${GUEST_OUT}/syslogd-wrap-armv6.guest" "${GUEST_OUT}/jbme-armv6.guest" ${TLS_OUT})
 else()
     message(WARNING "ldid not found (brew install ldid): the app is built without IPA installs")
 endif()

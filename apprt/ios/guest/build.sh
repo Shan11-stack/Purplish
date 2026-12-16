@@ -21,11 +21,19 @@ for t in appinstalld syslogd-wrap; do
     "$o6/$t.o" "$o6/start.o" -L"$here" -lSystem -lobjc -Wl,-e,start -o "$out/$t.armv6"
   python3 "$here/armv6fix.py" bin "$out/$t.armv6"
 done
+# jbme.armv6.dylib: JailbreakMe 2.0 on iOS 3.1.x (armv6 boards too; see jbme.c), linked the same way.
+xcrun -sdk iphoneos clang -target armv6-apple-ios3.0 -isysroot /dev/null -mno-thumb -ffixed-r9 -O1 -w -fno-stack-protector \
+  -c "$here/jbme.c" -o "$o6/jbme.o"
+python3 "$here/armv6fix.py" obj "$o6/jbme.o"
+xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -dynamiclib \
+  -install_name /usr/lib/purplish/jbme.dylib "$o6/jbme.o" -L"$here" -lSystem -lobjc -Wl,-undefined,dynamic_lookup \
+  -o "$out/jbme.armv6.dylib" 2>/dev/null
+python3 "$here/armv6fix.py" bin "$out/jbme.armv6.dylib"
 rm -r "$o6"
 # appcompat.dylib: per-app fixes, inserted into user apps (see appcompat.c)
 xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -mno-thumb -O1 -w -dynamiclib \
   -install_name /usr/lib/purplish/appcompat.dylib "$here/appcompat.c" -L"$here" -lSystem -lobjc -o "$out/appcompat.dylib"
-# jbme.dylib: JailbreakMe 3.0 in Safari on iOS 4.x (see jbme.c): swaps the payload PDF for a host-side Cydia install
+# jbme.dylib: JailbreakMe 3.0 in Safari on iOS 4.x (see jbme.c; 2.0 on iOS 3.1.x is jbme.armv6.dylib above): swaps the payload PDF for a host-side Cydia install
 xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -mno-thumb -O1 -w -dynamiclib \
   -install_name /usr/lib/purplish/jbme.dylib "$here/jbme.c" -L"$here" -lSystem -lobjc -Wl,-undefined,dynamic_lookup -o "$out/jbme.dylib"
 # tlsshim.dylib: TLS 1.3/1.2 for iOS 4.x guests (see tls/tlsshim.c): mbedTLS (external-sources/mbedtls) + the root list.
@@ -59,3 +67,4 @@ ldid -S"$here/appinstalld.entitlements" "$out/appinstalld.armv6"
 ldid -S "$out/appcompat.dylib"
 [ ! -f "$out/tlsshim.dylib" ] || ldid -S "$out/tlsshim.dylib"
 ldid -S "$out/jbme.dylib"
+ldid -S "$out/jbme.armv6.dylib"

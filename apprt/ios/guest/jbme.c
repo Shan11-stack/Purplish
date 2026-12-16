@@ -1,5 +1,7 @@
-// jbme.dylib: JailbreakMe 3.0 on iOS 4.x. Inserted into MobileSafari and SpringBoard (IOSUSER_EXEC_ENV, set by the host
-// next to the TLS shim). Not an exploit and it contains none.
+// jbme.dylib: JailbreakMe 3.0 on iOS 4.x, and 2.0 ("Star") on iOS 3.1.x (built armv6 as jbme.armv6.dylib). Inserted into
+// MobileSafari and SpringBoard (IOSUSER_EXEC_ENV, set by the host). Not an exploit and it contains none.
+// iOS 3.1.x: the site's 3.x page loads its PDF by URL (plain HTTP) in a hidden iframe; the same WebPDFView hook takes it.
+// SpringBoard there has no leaf identifiers: see start3. JBME_DUMP=1 in SpringBoard's env logs the classes it uses.
 // Safari: the page's Install button points a hidden iframe at the site's own PDF (a data: URL), which MobileSafari hands
 // to WebKit's WebPDFView. -[WebPDFView finishedLoadingWithDataSource:] is replaced: when the data is one of the site's
 // known payload PDFs (SHA-256), the bytes are never given to CoreGraphics (nothing of the PDF is parsed or run). The
@@ -66,6 +68,17 @@ typedef struct { float x, y, w, h; } CGRect;
 typedef struct objc_ivar* Ivar;
 Ivar class_getInstanceVariable(Class, const char*);
 long ivar_getOffset(Ivar);
+Method* class_copyMethodList(Class, unsigned*);
+Ivar* class_copyIvarList(Class, unsigned*);
+SEL method_getName(Method);
+const char* sel_getName(SEL);
+const char* ivar_getName(Ivar);
+const char* ivar_getTypeEncoding(Ivar);
+const char* method_getTypeEncoding(Method);
+Class object_getClass(id);
+Class object_setClass(id, Class);
+Class class_getSuperclass(Class);
+const char* class_getName(Class);
 
 static void say(const char* s) { write(2, s, strlen(s)); }
 
@@ -123,6 +136,18 @@ static const char* const kPayloads[] = {
     "0e990561cd1cc95d66567bde8f3bdc6c9bd0142515a132ef448877893a1ebd28",   // iPhone, 4.3.1 (8G4)
     "b1a3ef9a078550656658be39b690593af76b4b8f64ed96ec2b7c02c3bba56596",   // iPod touch, 4.3.3
     "156c7f33d9e2294eb83474939fe2ed5435d9b0236d2f138162fe97d0bf7ea485",   // iPad, 4.3.3
+    // JailbreakMe 2.0 ("Star", 2010): /_/<model>_<firmware>.pdf from the iOS 3 page, loaded by URL in a hidden iframe.
+    // The page guesses the model from a SunSpider timing, so any of these may come to any device.
+    "6ddc278427ac6da8eef08e83ba8e026e1fcdd6e068808ad8d5d8dc53f3d72142",   // iPod1,1 3.1.2
+    "c0201ea7f66e7190b5d498b793464808347f3e1aa4a3c34bccfb9d5793cb7bcc",   // iPod1,1 3.1.3
+    "03b7720ef55eba401cb7cfbd0510bc520bf1263bf056181673ff9bfcb04ee82d",   // iPod2,1 3.1.2
+    "8bf09f4dd41478f817e72fc2ff81dc4751ae587ec9b8cb2133f5a48ff16a99f5",   // iPod2,1 3.1.3
+    "d5712f02d3b037fcb38ba0d854acb58db2cfbfb9d212e902ace56f411b191fd9",   // iPod3,1 3.1.2
+    "d0d7fca5e4ad7d204fe707f1bfc14549404ab8cdb635419210f5558915b1580c",   // iPod3,1 3.1.3
+    "b2dc8d3360703c0a3b027777a34067e3578a07d1b6359e844204bddcfd742fc7",   // iPhone1,x 3.1.2
+    "c51ccb22af6c2588838646be8d0aa314c1e0deac1af9d8c37547533b27129680",   // iPhone1,x 3.1.3
+    "f2bb493a469cc30e917e6fb5ac8d00939f78cefb2b960a3afcb66a0451743ced",   // iPhone2,1 3.1.2
+    "7eb4a5e8bbaeaa4e25a71faf4f4e2868f73efef2674b5fb84b2afcaeec296102",   // iPhone2,1 3.1.3
     0 };
 
 static int is_payload(const char* hex) {
@@ -175,6 +200,12 @@ static int had_art;
 static int home_ticks;       // ticks the Home screen has shown (no app in front) since the download began
 static CFTypeRef timer;
 static IMP super_image;
+// iOS 3 SpringBoard: downloading icons are keyed by display identifier (no leaf identifiers), the icon is itself the
+// view (no iconImageView), its art comes from -download:loadedArtworkImage:, and the Home pages live on SBIconModel.
+static int sb3;
+static BOOL responds(id o, const char* sel) {
+    return o && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(o, sel_registerName("respondsToSelector:"), sel_registerName(sel));
+}
 
 static int read_progress(int* permille, char* st, int n) {
     char b[64];
@@ -193,6 +224,7 @@ static int read_progress(int* permille, char* st, int n) {
     *permille = v;
     return 1;
 }
+static void art3(void);
 static int same(const char* a, const char* b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 static int has_art(void) { int fd = open("/Applications/Cydia.app/icon.png", 0); if (fd < 0) return 0; close(fd); return 1; }
 
@@ -214,6 +246,19 @@ static id icon_image(id self, SEL cmd, int fmt) {
     }
     return ((id (*)(id, SEL, int))super_image)(self, cmd, fmt);
 }
+// iOS 3: Cydia's art, rounded as SpringBoard rounds app icons, goes straight into the icon's image view (artwork
+// normally comes from the store download, which this icon has none of), dimmed while it downloads.
+static void art3(void) {
+    static long off = -1;
+    if (off < 0) { Ivar v = class_getInstanceVariable(objc_getClass("SBIcon"), "_image"); off = v ? ivar_getOffset(v) : 0; }
+    id view = off ? *(id*)((char*)icon + off) : 0;
+    id img = objc_msgSend((id)objc_getClass("UIImage"), sel_registerName("imageWithContentsOfFile:"), str("/Applications/Cydia.app/icon.png"));
+    if (img && responds(img, "_applicationIconImagePrecomposed:"))
+        img = ((id (*)(id, SEL, BOOL))objc_msgSend)(img, sel_registerName("_applicationIconImagePrecomposed:"), 0);
+    if (!img || !responds(view, "setImage:")) return;
+    objc_msgSend(view, sel_registerName("setImage:"), img);
+    ((void (*)(id, SEL, float))objc_msgSend)(view, sel_registerName("setAlpha:"), 0.5f);
+}
 static float icon_progress(id self, SEL cmd) { return shown; }
 static void icon_launch(id self, SEL cmd) {}
 static BOOL icon_no(id self, SEL cmd) { return 0; }
@@ -227,9 +272,15 @@ static void finish(void) {
     CFTypeRef leafs = CFArrayCreate(0, leaf, 1, kCFTypeArrayCallBacks), apps = CFArrayCreate(0, app, 1, kCFTypeArrayCallBacks);
     // uicache (in Cydia's boot job) registers Cydia and SpringBoard's own download completion swaps the icon (same
     // bundle id); this is the fallback when it did not.
-    id still = objc_msgSend(model, sel_registerName("leafIconForIdentifier:"), str(kLeaf));
+    id still = objc_msgSend(model, sel_registerName(sb3 ? "iconForDisplayIdentifier:" : "leafIconForIdentifier:"), str(kLeaf));
     if (phase == 2 && !still) say("[jbme] Cydia installed\n");
-    else if (phase == 2) {
+    else if (phase == 2 && sb3) {
+        id appc = msg0((id)objc_getClass("SBApplicationController"), "sharedInstance");
+        ((void (*)(id, SEL, CFTypeRef, BOOL, BOOL))objc_msgSend)(appc, sel_registerName("loadApplicationsAndIcons:reveal:popIn:"), apps, 0, 0);
+        ((void (*)(id, SEL, CFTypeRef, CFTypeRef))objc_msgSend)(model, sel_registerName("replaceDownloadingDisplayIdentifiers:withDisplayIdentifiers:"),
+                                                               leafs, apps);
+        say("[jbme] Cydia installed: downloading icon replaced\n");
+    } else if (phase == 2) {
         // As for a finished App Store download: SpringBoard loads the new application, then puts its icon where the
         // downloading one was.
         id appc = msg0((id)objc_getClass("SBApplicationController"), "sharedInstance");
@@ -240,36 +291,40 @@ static void finish(void) {
         say("[jbme] Cydia installed: downloading icon replaced\n");
     } else {
         ((void (*)(id, SEL, id, BOOL))objc_msgSend)(ctl, sel_registerName("removeIcon:animate:"), icon, 1);
-        objc_msgSend(model, sel_registerName("removeIcon:"), icon);
+        if (responds(model, "removeIcon:")) objc_msgSend(model, sel_registerName("removeIcon:"), icon);
         say("[jbme] Cydia install failed: downloading icon removed\n");
     }
     icon = 0; bar = 0;
 }
 
-static BOOL responds(id o, const char* sel) {
-    return o && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(o, sel_registerName("respondsToSelector:"), sel_registerName(sel));
-}
 static void turn_to_icon(void) {
     id app = msg0((id)objc_getClass("UIApplication"), "sharedApplication");
     id ctl = msg0((id)objc_getClass("SBIconController"), "sharedInstance");
-    // The Home screen's pages are the root folder's icon lists (iOS 4.3: SBRootFolder, from SBIconModel).
+    // The Home screen's pages are the root folder's icon lists (iOS 4.3: SBRootFolder, from SBIconModel; iOS 3: the
+    // model's own).
     id model = msg0((id)objc_getClass("SBIconModel"), "sharedInstance");
-    id root = responds(model, "rootFolder") ? msg0(model, "rootFolder") : 0;
-    if (!responds(app, "_accessibilityFrontMostApplication") || !responds(root, "listContainingIcon:") ||
+    id root = sb3 ? model : responds(model, "rootFolder") ? msg0(model, "rootFolder") : 0;
+    const char* list_of = sb3 ? "iconListContainingIcon:" : "listContainingIcon:";
+    // iOS 3 has no background apps and no front-app lookup: Safari is in front while it still has a process.
+    id safari = sb3 ? objc_msgSend(msg0((id)objc_getClass("SBApplicationController"), "sharedInstance"),
+                                   sel_registerName("applicationWithDisplayIdentifier:"), str("com.apple.mobilesafari")) : 0;
+    if (!(sb3 ? responds(safari, "pid") : responds(app, "_accessibilityFrontMostApplication")) || !responds(root, list_of) ||
         !responds(root, "indexOfIconList:") || !responds(ctl, "currentIconListIndex") ||
         !responds(ctl, "scrollToIconListAtIndex:animate:")) {
         say("[jbme] this SpringBoard has no page lookup: Home screen not turned to Cydia\n");
         home_ticks = 25;
         return;
     }
-    if (msg0(app, "_accessibilityFrontMostApplication")) { home_ticks = 0; return; }   // an app (Safari) is still in front
+    int front = sb3 ? ((int (*)(id, SEL))objc_msgSend)(safari, sel_registerName("pid")) > 0
+                    : msg0(app, "_accessibilityFrontMostApplication") != 0;
+    if (front) { home_ticks = 0; return; }   // an app (Safari) is still in front
     if (++home_ticks < 5) return;
     // SpringBoard's page index changes only when the scroll animation ends: a turn gets a second to land before
     // the page is checked again (each re-issued scroll restarted the animation, a judder).
     static int turned_at;
     if (home_ticks == 5) turned_at = 0;
     if (turned_at && home_ticks - turned_at < 10) return;
-    id list = objc_msgSend(root, sel_registerName("listContainingIcon:"), icon);
+    id list = objc_msgSend(root, sel_registerName(list_of), icon);
     if (!list) { if (home_ticks == 5) say("[jbme] Cydia's icon is on no Home screen page yet\n"); return; }
     int want = ((int (*)(id, SEL, id))objc_msgSend)(root, sel_registerName("indexOfIconList:"), list);
     int now = ((int (*)(id, SEL))objc_msgSend)(ctl, sel_registerName("currentIconListIndex"));
@@ -288,6 +343,11 @@ static void tick(CFTypeRef t, void* info) {
     if (read_progress(&pm, st, sizeof st)) {
         if (same(st, "failed")) { phase = 3; finish(); return; }
         int ph = same(st, "done") ? 2 : same(st, "installing") ? 1 : 0;
+        if (ph == 1 && phase == 0 && shown >= 0.89f) {   // the bar got there first: the label changes now
+            phase = ph;
+            msg0(icon, "updateDisplayName");
+            if (responds(icon, "updateLabel")) msg0(icon, "updateLabel");
+        }
         if (ph > phase) phase = ph;
     }
     // A download's pace: the bar eases toward the real figure (at most 8% a second), so a fast host unpack still
@@ -314,7 +374,7 @@ static void tick(CFTypeRef t, void* info) {
     }
     if ((was < 0.89f) != (shown < 0.89f)) {   // "Loading..." -> "Installing...": appinstalld may run Cydia's boot job now
         msg0(icon, "updateDisplayName");   // SBDownloadingIcon caches its label text
-        msg0(icon, "updateLabel");
+        if (responds(icon, "updateLabel")) msg0(icon, "updateLabel");   // iOS 4 (iOS 3: updateDisplayName redraws it)
         int fd = open("/var/mobile/Media/Purplish/inbox/jbme-go", 0x601, 0644);
         if (fd >= 0) close(fd);
     }
@@ -322,8 +382,32 @@ static void tick(CFTypeRef t, void* info) {
     // brings back the page it was opened from): once the Home screen has shown for half a second, turn to the page
     // Cydia landed on, as an App Store download does. Checked for two seconds, then left to the user.
     if (home_ticks < 25) turn_to_icon();
-    if (!had_art && has_art()) { had_art = 1; msg0(icon, "reloadIconImage"); }
+    if (!had_art && has_art()) { had_art = 1; if (sb3) art3(); else msg0(icon, "reloadIconImage"); }
     if (phase == 2 && shown >= 0.97f) finish();
+}
+
+// iOS 3: SpringBoard makes the downloading icon (keyed by display identifier) and puts it on the Home screen; it
+// becomes a PurplishJBMEIcon (no ivars added, so the class can change under it).
+static int start3(Class k) {
+    id model = msg0((id)objc_getClass("SBIconModel"), "sharedInstance");
+    icon = objc_msgSend(model, sel_registerName("addDownloadingIconForDisplayIdentifier:"), str(kLeaf));
+    if (!icon) { say("[jbme] SpringBoard made no downloading icon\n"); return 0; }
+    object_setClass(icon, k);
+    objc_msgSend(icon, sel_registerName("setBundleID:"), str(kCydia));
+    if (!objc_msgSend(model, sel_registerName("iconListContainingIcon:"), icon))
+        ((void (*)(id, SEL, id, BOOL, BOOL, BOOL))objc_msgSend)(model, sel_registerName("addNewIconToDesignatedLocation:animate:scrollToList:saveIconState:"),
+                                                              icon, 1, 1, 0);
+    msg0(icon, "updateDisplayName");
+    if (had_art) art3();
+    // SpringBoard's download bar across the foot of the icon's image, as for an App Store download.
+    CGRect b;
+    ((void (*)(CGRect*, id, SEL))objc_msgSend_stret)(&b, icon, sel_registerName("bounds"));
+    Class pb = objc_getClass("SBDownloadingProgressBar");
+    float h = ((float (*)(id, SEL))objc_msgSend)((id)pb, sel_registerName("defaultHeight"));
+    CGRect f = { 8, 42, b.w - 16, h > 0 && h < 20 ? h : 9 };
+    bar = ((id (*)(id, SEL, CGRect))objc_msgSend)(msg0((id)pb, "alloc"), sel_registerName("initWithFrame:"), f);
+    objc_msgSend(icon, sel_registerName("addSubview:"), bar);
+    return 1;
 }
 
 static void start(CFTypeRef center, void* observer, CFTypeRef name, const void* object, CFTypeRef info) {
@@ -339,10 +423,19 @@ static void start(CFTypeRef center, void* observer, CFTypeRef name, const void* 
         class_addMethod(k, sel_registerName("progress"), (IMP)icon_progress, "f8@0:4");
         class_addMethod(k, sel_registerName("launch"), (IMP)icon_launch, "v8@0:4");
         class_addMethod(k, sel_registerName("allowsUninstall"), (IMP)icon_no, "c8@0:4");
+        class_addMethod(k, sel_registerName("allowsCloseBox"), (IMP)icon_no, "c8@0:4");   // iOS 3
         objc_registerClassPair(k);
     }
     if (!k) { say("[jbme] no SBDownloadingIcon in this SpringBoard\n"); return; }
     phase = 0; shown = 0; home_ticks = 0; had_art = has_art();
+    sb3 = !class_getInstanceMethod(base, sel_registerName("initWithLeafIdentifier:"));
+    if (sb3) {
+        if (!start3(k)) return;
+        timer = CFRunLoopTimerCreate(0, CFAbsoluteTimeGetCurrent() + 0.1, 0.1, 0, 0, tick, 0);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+        say("[jbme] downloading Cydia icon on the Home screen (iOS 3)\n");
+        return;
+    }
     icon = objc_msgSend(msg0((id)k, "alloc"), sel_registerName("initWithLeafIdentifier:"), str(kLeaf));
     objc_msgSend(icon, sel_registerName("setApplicationBundleID:"), str(kCydia));
     id model = msg0((id)objc_getClass("SBIconModel"), "sharedInstance");
@@ -387,8 +480,41 @@ static void drop_from_insert(void) {
     else unsetenv("DYLD_INSERT_LIBRARIES");
 }
 
+static void dump_class(const char* name) {
+    Class c = objc_getClass(name);
+    char line[300];
+    snprintf(line, sizeof line, "[jbmedump] class %s %s\n", name, c ? "" : "MISSING");
+    say(line);
+    for (int meta = 0; c && meta < 2; meta++) {
+        Class k = meta ? object_getClass((id)c) : c;
+        unsigned n = 0;
+        Method* m = class_copyMethodList(k, &n);
+        for (unsigned i = 0; i < n; i++) {
+            snprintf(line, sizeof line, "[jbmedump] %s %c%s %s\n", name, meta ? '+' : '-', sel_getName(method_getName(m[i])),
+                     method_getTypeEncoding(m[i]));
+            say(line);
+        }
+    }
+    unsigned n = 0;
+    Ivar* iv = c ? class_copyIvarList(c, &n) : 0;
+    for (unsigned i = 0; i < n; i++) {
+        snprintf(line, sizeof line, "[jbmedump] %s ivar %s %s @%ld\n", name, ivar_getName(iv[i]), ivar_getTypeEncoding(iv[i]),
+                 ivar_getOffset(iv[i]));
+        say(line);
+    }
+    if (c && class_getSuperclass(c)) {
+        snprintf(line, sizeof line, "[jbmedump] %s super %s\n", name, class_getName(class_getSuperclass(c)));
+        say(line);
+    }
+}
+
 __attribute__((constructor)) static void jbme_init(void) {
     if (!&CFRunLoopGetMain || !objc_getClass("NSObject")) return;
+    if (getenv("JBME_DUMP") && objc_getClass("SpringBoard")) {
+        static const char* const k[] = { "SBDownloadingIcon", "SBIcon", "SBApplicationIcon", "SBIconModel", "SBIconController",
+                                         "SBIconList", "SBApplicationController", "SBDownloadingProgressBar", "UIApplication", "UIImage", 0 };
+        for (int i = 0; k[i]; i++) dump_class(k[i]);
+    }
     if (objc_getClass("SpringBoard") && objc_getClass("SBDownloadingIcon")) {
         // This dylib names no CoreFoundation dependency (stub link), so its initializer can run before CF's: dlopen
         // runs CF's initializers first.

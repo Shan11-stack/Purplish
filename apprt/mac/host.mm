@@ -359,12 +359,12 @@ static void seed_tls_shim(const std::string& ov) {
     }
     set_exec_rule(kTlsShimRule, true);
 }
-// JailbreakMe 3.0 on iOS 4.x (apprt/ios/guest/jbme.c): the payload-PDF hook in Safari, the downloading Cydia icon in
-// SpringBoard; the host half is ios_user_guest_event.
+// JailbreakMe 3.0 on iOS 4.x and 2.0 on iOS 3.1.x (apprt/ios/guest/jbme.c; jbme-armv6, which armv7 boards run too):
+// the payload-PDF hook in Safari, the downloading Cydia icon in SpringBoard; the host half is ios_user_guest_event.
 static const char* const kJbmeRule = "/Applications/MobileSafari.app/:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/jbme.dylib";
 static const char* const kJbmeSbRule = "/SpringBoard.app/SpringBoard:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/jbme.dylib";
-static void seed_jbme(const std::string& ov) {
-    NSString* dylib = [NSBundle.mainBundle pathForResource:@"jbme" ofType:@"guest"];
+static void seed_jbme(const std::string& ov, NSString* res) {
+    NSString* dylib = [NSBundle.mainBundle pathForResource:res ofType:@"guest"];
     if (!dylib) { LOG("no jbme.dylib in this build: jailbreakme.com cannot install Cydia"); return; }
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -395,12 +395,15 @@ static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     set_exec_rule(kTlsShimRule, false);
     set_exec_rule(kJbmeRule, false);
     set_exec_rule(kJbmeSbRule, false);
-    // armv6 guest (iPod touch 2G, iPhone/3G): tlsshim and jbme are armv7 only, so dyld would kill what they are put in.
+    // armv6 guest (iPod touch 2G, iPhone/3G): tlsshim and the iOS 4 jbme are armv7 only, so dyld would kill what they
+    // are put in (iOS 3.1.x gets the armv6 jbme).
     const bool armv6 = ipa_macho_armv6_only(pkg + "/rootfs/usr/sbin/syslogd");
     if (const ipsw::Firmware* f4 = ipsw::known_firmware(profile_name()); !armv6 && f4 && f4->version[0] == '4' && f4->version[1] == '.') {
         seed_tls_shim(ov);
-        seed_jbme(ov);
+        seed_jbme(ov, @"jbme");
     }
+    if (const ipsw::Firmware* f3 = ipsw::known_firmware(profile_name()); f3 && !strncmp(f3->version, "3.1", 3))
+        seed_jbme(ov, @"jbme-armv6");
     if (const ipsw::Firmware* f6 = ipsw::known_firmware(profile_name()); f6 && f6->version[0] == '6' && f6->version[1] == '.') {
         seed_app_compat(ov);
         seed_tls_shim(ov);
@@ -735,7 +738,7 @@ static void jailbreak_overlay_now(void) {
     LOG("Jailbroken in %.1f s: %llu files", now_s() - t, (unsigned long long)r.files);
 }
 
-// The guest asked for something (kern/bsd_file.cpp /dev/purplish/jbme): JailbreakMe 3.0 in Safari (iOS 4.x). The install
+// The guest asked for something (kern/bsd_file.cpp /dev/purplish/jbme): JailbreakMe in Safari (iOS 3.1.x, 4.x). The install
 // runs in the background (apprt/shared/jbme_install.h); SpringBoard shows its progress as a downloading Cydia icon.
 extern "C" int ios_user_guest_event(const char* name) {
     if (strcmp(name, "jbme") != 0 || g_boot_ov.empty()) return -1;

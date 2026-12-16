@@ -1,4 +1,4 @@
-// JailbreakMe 3.0 on iOS 4.x, the host half (the guest half is apprt/ios/guest/jbme.c). Safari met the site's payload
+// JailbreakMe (3.0 on iOS 4.x, 2.0 on iOS 3.1.x), the host half (the guest half is apprt/ios/guest/jbme.c). Safari met the site's payload
 // PDF and opened /dev/purplish/jbme (native/kern/bsd_file.cpp -> ios_user_guest_event "jbme"): the host stands in for
 // what the 2011 exploit left behind and installs Legacy-iOS-Kit's Cydia bootstrap (freeze, as Settings > Jailbreak) into
 // the live overlay, in the background. Progress goes to the guest's /var/mobile/Media/Purplish/jbme-progress,
