@@ -22,6 +22,8 @@
 #include <os/proc.h>
 #include <sys/mman.h>
 #include <TargetConditionals.h>
+extern "C" kern_return_t mach_vm_remap_new(vm_map_t, mach_vm_address_t*, mach_vm_size_t, mach_vm_offset_t, int, mach_port_t,
+                                           mach_vm_address_t, boolean_t, vm_prot_t*, vm_prot_t*, vm_inherit_t);
 
 #include <pthread.h>
 #include <sys/sysctl.h>
@@ -574,6 +576,50 @@ struct Pool {
         for (auto& f : freed) mark(f.off, f.len);
         sweep(true);
     }
+    // RW alias page drop (dual map only). phys_footprint counts a page once per mapping that has it: on iOS a code
+    // page written through the RW alias and run through the RX view counts twice (iPhone 8 Plus, iOS 16.7: the
+    // 256 MB pool counted 343 MB for ~171 MB of code, which held Epic Citadel in red and got it killed). Remapping
+    // the alias onto itself (mach_vm_remap_new, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, same object, RW) drops its page
+    // table entries in one step: the pages stay (the RX view holds them), a later write through the alias soft-faults
+    // the page back in, a writer racing the remap just faults (no window where the alias is not RW). Measured on the
+    // 8 Plus: 64 MB written + run = 129 MB footprint, after the remap 65 MB, contents intact.
+    // IOSUSER_JIT_ALIAS_DROP_SECS: seconds between drops (default 15; 0 = off; iOS 26+: off unless set).
+    size_t alias_drops = 0;
+    double alias_drop_ms_max = 0;
+    bool drop_alias() {   // under mu
+        if (!on || g_wx != kWxDual || rw == rx) return false;
+        const auto t = std::chrono::steady_clock::now();
+        const double before = alias_drops < 3 ? gov_footprint_mb_pool() : 0;
+        constexpr size_t kStep = 16u << 20;
+        bool ok = true;
+        auto drop = [&](size_t a, size_t b) {
+            for (size_t o = a; o < b && ok; o += kStep) {
+                const size_t n = std::min(kStep, b - o);
+                mach_vm_address_t w = (mach_vm_address_t)(rw + o);
+                vm_prot_t cur = VM_PROT_READ | VM_PROT_WRITE, max = VM_PROT_READ | VM_PROT_WRITE;
+                const kern_return_t kr = mach_vm_remap_new(mach_task_self(), &w, n, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+                                                           mach_task_self(), (mach_vm_address_t)(rw + o), FALSE, &cur, &max, VM_INHERIT_NONE);
+                if (kr != KERN_SUCCESS || w != (mach_vm_address_t)(rw + o)) {
+                    fprintf(stderr, "[jit] alias drop: remap at +%#zx failed (%d): alias drop off\n", o, kr);
+                    ok = false;
+                }
+            }
+        };
+        drop(0, bump);
+        drop(top, size);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        if (ms > alias_drop_ms_max) alias_drop_ms_max = ms;
+        if (ok && alias_drops++ < 3)
+            fprintf(stderr, "[jit] alias drop %zu: %.1f -> %.1f MB footprint, %.2f ms (%zu + %zu MB of alias)\n", alias_drops, before,
+                    gov_footprint_mb_pool(), ms, bump >> 20, (size - top) >> 20);
+        return ok;
+    }
+    static double gov_footprint_mb_pool() {
+        task_vm_info_data_t i; mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+        if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&i, &n) != KERN_SUCCESS) return 0;
+        return i.phys_footprint / 1048576.0;
+    }
+
     void pressure() {
         pressure_until = now_s() + kPressureWindow;
         sweep(true);
@@ -771,6 +817,18 @@ void gov_loop() {
     // down by the same share, so a game using ~1.5 GB there is not held in red with a quarter of the budget free.
     long t_yellow = 1000, t_press = 800, t_red = 600, t_crit = 300;
     bool scaled = false;
+    // RW alias drop (Pool::drop_alias): every drop_secs, and at once on entering yellow or worse.
+    long drop_secs = 15;
+#if TARGET_OS_IPHONE
+    {
+        char v[32] = {}; size_t vn = sizeof v - 1;
+        if (sysctlbyname("kern.osproductversion", v, &vn, nullptr, 0) != 0 || atoi(v) >= 26) drop_secs = 0;   // TXM path: untested
+    }
+#endif
+    if (const char* e = getenv("IOSUSER_JIT_ALIAS_DROP_SECS")) drop_secs = atol(e);
+    clk::time_point last_drop = clk::now();
+    bool drop_on = drop_secs > 0;
+    if (drop_on) fprintf(stderr, "[jitgov] RW alias drop every %ld s\n", drop_secs);
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
         const long a = gov_avail_mb();
@@ -805,6 +863,11 @@ void gov_loop() {
             if (l < 2) g_pool.tight_off.store(false, std::memory_order_relaxed);
         }
         const auto now = clk::now();
+        if (drop_on && (now - last_drop > std::chrono::seconds(drop_secs) || (l >= 1 && now - last_drop > std::chrono::seconds(2)))) {
+            last_drop = now;
+            std::lock_guard<std::mutex> g(g_pool.mu);
+            drop_on = g_pool.drop_alias();
+        }
         if (l >= 1 && now - last_trim > std::chrono::seconds(10)) {
             last_trim = now;
             std::lock_guard<std::mutex> g(g_pool.mu);
