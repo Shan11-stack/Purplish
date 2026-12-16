@@ -203,6 +203,28 @@ static IMP super_image;
 // iOS 3 SpringBoard: downloading icons are keyed by display identifier (no leaf identifiers), the icon is itself the
 // view (no iconImageView), its art comes from -download:loadedArtworkImage:, and the Home pages live on SBIconModel.
 static int sb3;
+// iOS 3 SpringBoard keeps the app in front on its "active" SBDisplayStack, which has no getter: every stack is
+// recorded as SpringBoard makes it (this dylib loads before SpringBoard's main), and the active one is the stack
+// whose top application is Safari when the download starts. Its topApplication is nil once Home shows.
+static id stacks[8];
+static int nstacks;
+static id active_stack;
+static id (*orig_stack_init)(id, SEL);
+static id stack_init(id self, SEL cmd) {
+    id r = orig_stack_init(self, cmd);
+    if (r && nstacks < 8) stacks[nstacks++] = r;
+    return r;
+}
+static void find_active_stack(void) {
+    active_stack = 0;
+    for (int i = 0; i < nstacks; i++) {
+        id top = msg0(stacks[i], "topApplication");
+        id ident = top ? msg0(top, "displayIdentifier") : 0;
+        if (ident && ((BOOL (*)(id, SEL, CFTypeRef))objc_msgSend)(ident, sel_registerName("isEqualToString:"),
+                                                                   str("com.apple.mobilesafari"))) active_stack = stacks[i];
+    }
+    if (!active_stack) say("[jbme] Safari is on no SpringBoard display stack: Home screen page is not turned\n");
+}
 static BOOL responds(id o, const char* sel) {
     return o && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(o, sel_registerName("respondsToSelector:"), sel_registerName(sel));
 }
@@ -305,18 +327,15 @@ static void turn_to_icon(void) {
     id model = msg0((id)objc_getClass("SBIconModel"), "sharedInstance");
     id root = sb3 ? model : responds(model, "rootFolder") ? msg0(model, "rootFolder") : 0;
     const char* list_of = sb3 ? "iconListContainingIcon:" : "listContainingIcon:";
-    // iOS 3 has no background apps and no front-app lookup: Safari is in front while it still has a process.
-    id safari = sb3 ? objc_msgSend(msg0((id)objc_getClass("SBApplicationController"), "sharedInstance"),
-                                   sel_registerName("applicationWithDisplayIdentifier:"), str("com.apple.mobilesafari")) : 0;
-    if (!(sb3 ? responds(safari, "pid") : responds(app, "_accessibilityFrontMostApplication")) || !responds(root, list_of) ||
+    // iOS 3: the app in front is the active display stack's top application (Safari stays running behind Home).
+    if (!(sb3 ? active_stack != 0 : responds(app, "_accessibilityFrontMostApplication")) || !responds(root, list_of) ||
         !responds(root, "indexOfIconList:") || !responds(ctl, "currentIconListIndex") ||
         !responds(ctl, "scrollToIconListAtIndex:animate:")) {
         say("[jbme] this SpringBoard has no page lookup: Home screen not turned to Cydia\n");
         home_ticks = 25;
         return;
     }
-    int front = sb3 ? ((int (*)(id, SEL))objc_msgSend)(safari, sel_registerName("pid")) > 0
-                    : msg0(app, "_accessibilityFrontMostApplication") != 0;
+    int front = sb3 ? msg0(active_stack, "topApplication") != 0 : msg0(app, "_accessibilityFrontMostApplication") != 0;
     if (front) { home_ticks = 0; return; }   // an app (Safari) is still in front
     if (++home_ticks < 5) return;
     // SpringBoard's page index changes only when the scroll animation ends: a turn gets a second to land before
@@ -431,6 +450,7 @@ static void start(CFTypeRef center, void* observer, CFTypeRef name, const void* 
     sb3 = !class_getInstanceMethod(base, sel_registerName("initWithLeafIdentifier:"));
     if (sb3) {
         if (!start3(k)) return;
+        find_active_stack();
         timer = CFRunLoopTimerCreate(0, CFAbsoluteTimeGetCurrent() + 0.1, 0.1, 0, 0, tick, 0);
         CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
         say("[jbme] downloading Cydia icon on the Home screen (iOS 3)\n");
@@ -512,7 +532,7 @@ __attribute__((constructor)) static void jbme_init(void) {
     if (!&CFRunLoopGetMain || !objc_getClass("NSObject")) return;
     if (getenv("JBME_DUMP") && objc_getClass("SpringBoard")) {
         static const char* const k[] = { "SBDownloadingIcon", "SBIcon", "SBApplicationIcon", "SBIconModel", "SBIconController",
-                                         "SBIconList", "SBApplicationController", "SBDownloadingProgressBar", "UIApplication", "UIImage", 0 };
+                                         "SBIconList", "SBApplicationController", "SBDownloadingProgressBar", "UIApplication", "UIImage", "SBUIController", "SBDisplayStack", "SBApplication", "SpringBoard", 0 };
         for (int i = 0; k[i]; i++) dump_class(k[i]);
     }
     if (objc_getClass("SpringBoard") && objc_getClass("SBDownloadingIcon")) {
@@ -520,6 +540,9 @@ __attribute__((constructor)) static void jbme_init(void) {
         // runs CF's initializers first.
         if (!dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 1)) return;
         drop_from_insert();
+        Method si = class_getInstanceMethod(objc_getClass("SBDisplayStack"), sel_registerName("init"));
+        if (si && !class_getInstanceMethod(objc_getClass("SBDownloadingIcon"), sel_registerName("initWithLeafIdentifier:")))
+            orig_stack_init = (id (*)(id, SEL))method_setImplementation(si, (IMP)stack_init);   // iOS 3 only
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), 0, start, str("com.purplish.jbme.start"), 0, 4);
         return;
     }
