@@ -198,6 +198,8 @@ static double cpu_seconds() {
     getrusage(RUSAGE_SELF, &ru);
     return ru.ru_utime.tv_sec + ru.ru_utime.tv_usec / 1e6 + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec / 1e6;
 }
+// Start of the current boot (a warm reboot starts another): the first-frame line also gives the time and CPU since it.
+static std::atomic<double> g_boot_t0{0}, g_boot_cpu0{0};
 
 #ifdef IOS_USER_GLES
 // GL guest service: one renderer per process, called on the trapping guest thread.
@@ -741,7 +743,8 @@ int main(int argc, char** argv) {
             disp->present(px, (int)w);
             if (!first_frame.exchange(true))
             {
-                fprintf(stderr, "[glue] first frame presented at %.2f s (cpu %.1f s)\n", since_start(), cpu_seconds());
+                const double t = since_start(), c = cpu_seconds();
+                fprintf(stderr, "[glue] first frame presented at %.2f s (cpu %.1f s); boot +%.2f s, cpu +%.1f s\n", t, c, t - g_boot_t0.load(), c - g_boot_cpu0.load());
 #ifdef OAKNUT_DUAL_MAP
                 size_t live, hw, sz;
                 if (getenv("IOSUSER_JIT_STATS") && purplish_jit_pool_usage(&live, &hw, &sz))
@@ -901,6 +904,7 @@ int main(int argc, char** argv) {
     k.arm_breakpoints(*task);   // IOSUSER_BKPT also for the first process (no-op unless set)
     g_t0 = Clock::now();
     double cpu0 = cpu_seconds();
+    g_boot_cpu0 = cpu0;
 
     // IOSUSER_STATS: "[stats] NAME ..." lines (cumulative; diff them), periodic ticks, exit dump.
     std::atomic<size_t> threads_peak{0};
@@ -1110,6 +1114,9 @@ int main(int argc, char** argv) {
         bool again = !(howto & 8);
         if (int h = ios_user_reboot_hook(howto); h >= 0) again = h != 0;   // host app: may wait for the user
         if (!again) finish(0, "iOS powered off");
+        g_boot_t0 = since_start();
+        g_boot_cpu0 = cpu_seconds();
+        first_frame = false;   // the next boot's first frame is logged too
         // The hook may have replaced the overlay (Erase iPhone): host cwd, whiteout index and seeded files again.
         if (!overlay.empty() && chdir(overlay.c_str()) < 0) perror("chdir overlay");
         vfs.reset_whiteouts();
@@ -1380,6 +1387,10 @@ int main(int argc, char** argv) {
                         std::lock_guard<std::mutex> g(k.ipc.mu);
                         stats_memscan(k, w.size() > 1 ? w[1].c_str() : "-");
                     }
+                } else if (w[0] == "cpu") {   // cpu <label>: wall and CPU now, and since this boot started
+                    const double t = since_start(), c = cpu_seconds();
+                    fprintf(stderr, "[glue] cpu %s: %.2f s wall, %.1f s cpu; boot +%.2f s, cpu +%.1f s\n", w.size() > 1 ? w[1].c_str() : "-", t, c,
+                            t - g_boot_t0.load(), c - g_boot_cpu0.load());
                 } else if (w[0] == "quit") {
                     finish(0, "script quit");
                 }
