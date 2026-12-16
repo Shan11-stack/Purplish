@@ -1108,6 +1108,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "ios-user: iOS %s: %zu tasks ended in %.2f s\n", (howto & 8) ? "powered off" : "restarting", k.tasks.size(),
                 since_start() - t0);
         fflush(stderr);
+        gfxDev->resetForBoot();   // the last boot's framebuffer and layers must not show on the next boot's first swap
         if (howto & 8) spinner_before_off();
         if (spinning.exchange(false)) {   // black until the next boot's first frame (the host may show its own page)
             std::this_thread::sleep_for(std::chrono::milliseconds(2 * host::kSpinnerStepMs));

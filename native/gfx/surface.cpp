@@ -523,6 +523,17 @@ void Gfx::dropHost(UserClientHost* host) {
     }
 }
 
+void Gfx::resetForBoot() {
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (auto s = find(1); s && s->hasHost()) memset(s->hostBase(), 0, s->allocSize);
+    }
+    std::lock_guard<std::mutex> lk(screenMu);
+    for (auto& L : layers) L = Layer{};
+    bgColor = 0xff000000u;
+    std::fill(screen.begin(), screen.end(), 0xff000000u);
+}
+
 uint32_t paceSerial(const Surface& s) {
     if (uint32_t t = perf::pace_tag_get(s.id)) return t;
     for (auto& [h, va] : s.maps)

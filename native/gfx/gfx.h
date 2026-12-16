@@ -160,7 +160,10 @@ public:
     void composeAndPresent(const uint8_t* swap140, size_t n = 0);   // n = block size (312: iOS 7 layout)
     // A connection's UserClientHost is going away: forget surfaces/state blocks that live in it.
     void dropHost(UserClientHost* host);
-    std::mutex screenMu;           // guards screen and serialises present()
+    // Warm reboot, every guest task gone: framebuffer (id 1) pixels to black, layers off, screen black, as the
+    // boot loader leaves a device. Else the next boot's first swap shows the last boot's screen.
+    void resetForBoot();
+    std::mutex screenMu;          // guards screen and serialises present()
     std::vector<uint32_t> screen;  // last composed frame
     std::vector<uint32_t> composeSpare_;  // (screenMu) the frame before it: composeLayers reuses its memory
     std::atomic<uint64_t> frames{0};
