@@ -22,7 +22,11 @@
 #include <os/proc.h>
 #include <sys/mman.h>
 #include <TargetConditionals.h>
-void pcprof_start();   // pcprof.cpp: guest-code sampling profiler (Documents/pcprof trigger)
+void pcprof_start();
+#include <atomic>
+// iOS 26+ (TXM/SPTM) RW-alias drop gate: the launch probe's alias-drop step (purplish_jit_pool_probe) sets 1 when the
+// drop left code running and the alias writable, -1 when it failed or an earlier launch died in it. 0 = not run.
+static std::atomic<int> g_alias_drop_probe{0};   // pcprof.cpp: guest-code sampling profiler (Documents/pcprof trigger)
 extern "C" kern_return_t mach_vm_remap_new(vm_map_t, mach_vm_address_t*, mach_vm_size_t, mach_vm_offset_t, int, mach_port_t,
                                            mach_vm_address_t, boolean_t, vm_prot_t*, vm_prot_t*, vm_inherit_t);
 
@@ -820,16 +824,17 @@ void gov_loop() {
     bool scaled = false;
     // RW alias drop (Pool::drop_alias): every drop_secs, and at once on entering yellow or worse.
     long drop_secs = 15;
+    bool txm_gate = false;   // iOS 26+: drop only once the launch probe passed its alias-drop step
 #if TARGET_OS_IPHONE
     {
         char v[32] = {}; size_t vn = sizeof v - 1;
-        if (sysctlbyname("kern.osproductversion", v, &vn, nullptr, 0) != 0 || atoi(v) >= 26) drop_secs = 0;   // TXM path: untested
+        if (sysctlbyname("kern.osproductversion", v, &vn, nullptr, 0) != 0 || atoi(v) >= 26) txm_gate = true;   // probe decides
     }
 #endif
-    if (const char* e = getenv("IOSUSER_JIT_ALIAS_DROP_SECS")) drop_secs = atol(e);
+    if (const char* e = getenv("IOSUSER_JIT_ALIAS_DROP_SECS")) { drop_secs = atol(e); txm_gate = false; }   // forced
     clk::time_point last_drop = clk::now();
     bool drop_on = drop_secs > 0;
-    if (drop_on) fprintf(stderr, "[jitgov] RW alias drop every %ld s\n", drop_secs);
+    if (drop_on) fprintf(stderr, "[jitgov] RW alias drop every %ld s%s\n", drop_secs, txm_gate ? " once the launch probe passes it (iOS 26+)" : "");
     // Pool full with a suspended app: close it (what jetsam does to background apps). A suspended app's code can't be
     // reclaimed (its threads sit in syscalls made from it), so dynarmic's reclaim empties idle daemon and helper
     // spaces instead, which then translate again: iPhone 8 Plus, Epic Citadel suspended + Fruit Ninja, pool at
@@ -882,7 +887,7 @@ void gov_loop() {
             if (l < 2) g_pool.tight_off.store(false, std::memory_order_relaxed);
         }
         const auto now = clk::now();
-        if (drop_on && (now - last_drop > std::chrono::seconds(drop_secs) || (l >= 1 && now - last_drop > std::chrono::seconds(2)))) {
+        if (drop_on && (!txm_gate || g_alias_drop_probe.load(std::memory_order_relaxed) == 1) && (now - last_drop > std::chrono::seconds(drop_secs) || (l >= 1 && now - last_drop > std::chrono::seconds(2)))) {
             last_drop = now;
             std::lock_guard<std::mutex> g(g_pool.mu);
             drop_on = g_pool.drop_alias();
@@ -1038,7 +1043,7 @@ bool resident(const void* p) {
 }
 // Write `mov w0, #k; ret` at page p through RW, call it through RX. Returns k, or -signal.
 // Single-mapping modes: the write runs under the handler too (flip: write faults go to flip_handle).
-int probe_call(char* rw, char* rx, int k) {
+int probe_call(char* rw, char* rx, int k, bool write = true) {
     uint32_t code[2] = {0x52800000u | ((uint32_t)k << 5), 0xd65f03c0u};
     struct sigaction sa = {}, o1, o2, o3, o4;
     sa.sa_sigaction = probe_handler;
@@ -1049,12 +1054,14 @@ int probe_call(char* rw, char* rx, int k) {
     g_probe_sig = 0;
     const int depth = oaknut_jit_write_depth();
     if (sigsetjmp(g_probe_jb, 1) == 0) {
-        jit_step("jit check: switch to write, write stub at %p", (void*)rw);
-        oaknut_jit_write_begin();
-        memcpy(rw, code, sizeof code);
-        jit_step("jit check: stub written, switch to run");
-        oaknut_jit_write_end();
-        sys_icache_invalidate(rx, sizeof code);
+        if (write) {   // false: call what is already there (alias-drop probe: contents must survive the drop)
+            jit_step("jit check: switch to write, write stub at %p", (void*)rw);
+            oaknut_jit_write_begin();
+            memcpy(rw, code, sizeof code);
+            jit_step("jit check: stub written, switch to run");
+            oaknut_jit_write_end();
+            sys_icache_invalidate(rx, sizeof code);
+        }
         jit_step("jit check: calling stub at %p", (void*)rx);
         r = reinterpret_cast<int (*)()>(rx)();
     } else {
@@ -1166,6 +1173,61 @@ extern "C" bool purplish_jit_pool_verify(bool reprepare) {
     return false;
 }
 
+// The RW-alias drop (Pool::drop_alias) tried on the probe slice first: on iOS 26+ (TXM/SPTM) the governor drops only
+// after this passed (g_alias_drop_probe). The kernel only unmaps the alias's page-table entries here (it never writes
+// a frame, unlike the MADV_ZERO that panicked iOS 27), but a panic would lose ordinary file writes, so the state file
+// is flushed to the disk (F_FULLFSYNC) before the step: a launch that finds it still "running" knows the last one died
+// in the step and keeps the drop off for good (delete Documents/jitprobe.aliasdrop to try again).
+static void durable_write(const std::string& path, const char* text) {
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    (void)!write(fd, text, strlen(text));
+    fcntl(fd, F_FULLFSYNC);
+    close(fd);
+    const std::string dir = path.substr(0, path.rfind('/'));
+    if (const int d = open(dir.c_str(), O_RDONLY); d >= 0) { fcntl(d, F_FULLFSYNC); close(d); }
+}
+
+static void alias_drop_probe(const char* docs, char* rw, char* rx, size_t len) {
+    if (g_wx != kWxDual || rw == rx) return;
+    const std::string st = std::string(docs ? docs : ".") + "/jitprobe.aliasdrop";
+    if (FILE* f = fopen(st.c_str(), "r")) {
+        char s[32] = {}; fgets(s, sizeof s, f); fclose(f);
+        if (strncmp(s, "ok", 2) != 0) {
+            if (!strncmp(s, "running", 7)) durable_write(st, "died");
+            fprintf(stderr, "[jitprobe] alias drop: %s earlier: RW alias drop OFF (delete %s to retry)\n",
+                    !strncmp(s, "running", 7) || !strncmp(s, "died", 4) ? "a launch died in the step" : "the step failed", st.c_str());
+            g_alias_drop_probe = -1;
+            return;
+        }
+    }
+    const size_t P = Pool::kPg;
+    const int a0 = probe_call(rw + 64 * P, rx + 64 * P, 5);   // code written before the drop
+    if (a0 != 5) { g_alias_drop_probe = -1; return; }
+    durable_write(st, "running");
+    const double f0 = Pool::gov_footprint_mb_pool();
+    const auto t = std::chrono::steady_clock::now();
+    bool ok = true;
+    for (size_t o = 0; o < len && ok; o += 16u << 20) {
+        mach_vm_address_t w = (mach_vm_address_t)(rw + o);
+        vm_prot_t cur = VM_PROT_READ | VM_PROT_WRITE, max = VM_PROT_READ | VM_PROT_WRITE;
+        const kern_return_t kr = mach_vm_remap_new(mach_task_self(), &w, std::min<size_t>(16u << 20, len - o), 0,
+                                                   VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (mach_vm_address_t)(rw + o),
+                                                   FALSE, &cur, &max, VM_INHERIT_NONE);
+        if (kr != KERN_SUCCESS || w != (mach_vm_address_t)(rw + o)) { fprintf(stderr, "[jitprobe] alias drop: remap +%#zx kr %d\n", o, kr); ok = false; }
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+    const double f1 = Pool::gov_footprint_mb_pool();
+    const int a1 = ok ? probe_call(rw + 64 * P, rx + 64 * P, 5, false) : 0;   // old code still runs (pages kept)
+    const int a2 = ok ? probe_call(rw + 80 * P, rx + 80 * P, 6) : 0;          // the alias still writes, RX sees it
+    const int a3 = ok ? probe_call(rw + 64 * P, rx + 64 * P, 7) : 0;          // rewrite a page the drop unmapped
+    ok = ok && a1 == 5 && a2 == 6 && a3 == 7;
+    durable_write(st, ok ? "ok" : "failed");
+    g_alias_drop_probe = ok ? 1 : -1;
+    fprintf(stderr, "[jitprobe] alias drop on the 64 MB slice: footprint %.1f -> %.1f MB in %.2f ms; calls %d %d %d: %s\n", f0, f1, ms,
+            a1, a2, a3, ok ? "RW alias drop ON" : "FAILED: RW alias drop OFF");
+}
+
 extern "C" void purplish_jit_pool_probe(const char* docs) {
     if (const char* e = getenv("IOSUSER_JIT_POOL_PROBE"); e && atoi(e) == 0) return;   // A/B: no probe
     if (g_wx != kWxDual) {   // the probe writes the pool without the write scopes; it is a dual-map test
@@ -1237,6 +1299,7 @@ extern "C" void purplish_jit_pool_probe(const char* docs) {
             po, (int)po_res, c1, z, c2, po2, (int)r_res, c3);
     }
     remove(marker.c_str());
+    alias_drop_probe(docs, rw, rx, len);
     const bool all_ok = c0 == 1 && c1 == 2 && c2 == 3 && c3 == 4;
     fprintf(stderr, "[jitprobe] RESULT: %s\n", all_ok ? "code runs from re-faulted pages" : "FAILED: some call did not return");
     std::lock_guard<std::mutex> g(g_pool.mu);
