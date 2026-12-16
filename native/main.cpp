@@ -461,6 +461,7 @@ static uint64_t gl_frames() { return 0; }
 #endif
 
 int main(int argc, char** argv) {
+    const Clock::time_point main_t0 = Clock::now();
 #ifdef __APPLE__
     // Host crash triage: dynarmic's "Unhandled EXC_BAD_ACCESS at pc X" names a host pc; X - slide = the
     // address for `atos -o ios-user` (S2: one unexplained host crash during boot).
@@ -905,6 +906,8 @@ int main(int argc, char** argv) {
     g_t0 = Clock::now();
     double cpu0 = cpu_seconds();
     g_boot_cpu0 = cpu0;
+    fprintf(stderr, "ios-user: set up in %.2f s (cpu %.2f s), launchd loaded: boot starts\n",
+            std::chrono::duration<double>(g_t0 - main_t0).count(), cpu0);
 
     // IOSUSER_STATS: "[stats] NAME ..." lines (cumulative; diff them), periodic ticks, exit dump.
     std::atomic<size_t> threads_peak{0};

@@ -9,8 +9,9 @@
 //
 // Launch environment (devicectl -e / run.sh):
 //   PURPLISH_POOL_MB   JIT pool size in MB (default: purplish.env, else auto_pool_mb() from RAM; 512 on 6 GB+)
-//   PURPLISH_IDLE_S    seconds to idle after detach before starting the guest (default 6; time spent waiting
-//                      for the device pick counts toward it)
+//   PURPLISH_IDLE_S    seconds to idle after detach before starting the guest, to read the footprint of the prepared
+//                      pool alone (default 0; time spent waiting for the device pick counts toward it). It was 6: a
+//                      pick within 6 s of launch then sat out the rest before booting (16 Pro: ~2.3 s after the pick)
 //   PURPLISH_AUTOSTART 1 = boot mode starts without waiting for the device pick (test mode and
 //                      PURPLISH_SCRIPT runs always start at once)
 //   PURPLISH_ARGS      test mode: guest command line run from Documents/root (e.g. /usr/local/bin/threadstate)
@@ -1377,7 +1378,8 @@ static void* boot_thread(void*) {
     // 4. Boot mode waits until the device is picked in the startup list (purplish_start); test mode,
     // scripted runs and PURPLISH_AUTOSTART=1 start at once. The wait counts toward the idle below.
     // Until then the UI may switch devices (purplish_set_profile), each with its own package.
-    double idle = g_switched ? 0 : atof(env_or("PURPLISH_IDLE_S", "6").c_str());
+    double idle = g_switched ? 0 : atof(env_or("PURPLISH_IDLE_S", "0").c_str());
+    double t_go = now_s();   // the pick (or the start, without one): ios_user_main's log line gives the time since
     bool prime;
     for (;;) {
         g_profile_changed = false;
@@ -1393,13 +1395,14 @@ static void* boot_thread(void*) {
             while (!g_start_picked && !g_profile_changed) usleep(50000);
             idle -= now_s() - w0;
             if (g_start_picked) LOG("device picked after %.1f s", now_s() - w0);
+            t_go = now_s();
         }
         if (fix_profile()) break;
         g_start_picked = false;   // a tap for the old device does not boot the new one
     }
     g_ui_phase = UI_BOOTING;
     // Idle a little (footprint of the prepared pool alone), then run the guest.
-    if (idle > 0) usleep((useconds_t)(idle * 1e6));
+    if (idle > 0) { LOG("idling %.1f s before the boot (PURPLISH_IDLE_S)", idle); usleep((useconds_t)(idle * 1e6)); }
     if (!ga.empty()) {
         // Test mode: Documents/root (dyld + shared cache + native/tests), one tool.
         std::string root = g_docs + "/root", ov = g_docs + "/overlay";
@@ -1415,7 +1418,9 @@ static void* boot_thread(void*) {
     } else {
         // Boot mode: the iOS 6.1.3 package pushed by ~/Developer/ios-device-rootfs/tools/push.sh.
         std::string pkg, ovp;
+        const double t_pkg = now_s();
         if (!prepare_package(pkg, ovp)) { g_ui_phase = UI_FAILED; return nullptr; }
+        const double t_pkg_done = now_s();
         g_boot_pkg = pkg; g_boot_ov = ovp;
         // Precompiled system code (native/cpu/jit_pcache.cpp; A32 and A64, every iOS version). The first boot of a
         // restored package records it (system daemons, shared cache, dyld; not apps) into the package directory;
@@ -1438,6 +1443,7 @@ static void* boot_thread(void*) {
             g_overlay = ovp;
             drop_ipa_leftovers_locked(g_overlay);
         }
+        LOG("boot prep: package %.2f s, overlay (jailbreak, safe mode, app installer) %.2f s", t_pkg_done - t_pkg, now_s() - t_pkg_done);
         args = {"ios-user", "--root", pkg + "/rootfs", "--overlay", ovp, "--devicetree", pkg + "/DeviceTree.bin",
                 "--profile", profile_name(), "--net", env_or("PURPLISH_NET", "on"),
                 "--gl", env_or("PURPLISH_GL", os_major() == "1" || os_major() == "2" ? "off" : "on"),   // iPhone OS 1.x/2.x: no GL override (armv6, no shared cache)
@@ -1458,7 +1464,7 @@ static void* boot_thread(void*) {
     }
     std::string line;
     for (auto& a : args) line += a + " ";
-    LOG("ios_user_main %s", line.c_str());
+    LOG("ios_user_main %s(%.2f s after the pick)", line.c_str(), now_s() - t_go);
     if (perf::on) {   // aligns perf t= with the emulator's clock (--script times, [glue] lines)
         char b[96];
         snprintf(b, sizeof b, "[perf-mark] emulator start (app t=%.2f)", now_s() - g_t0);
