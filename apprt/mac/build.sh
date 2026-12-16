@@ -94,6 +94,7 @@ if command -v ldid >/dev/null && "$ROOT/apprt/ios/guest/build.sh" "$GUEST"; then
   cp "$GUEST/appcompat.dylib" "$R/appcompat.guest"
   cp "$GUEST/jbme.dylib" "$R/jbme.guest"
   cp "$GUEST/jbme.armv6.dylib" "$R/jbme-armv6.guest"            # JailbreakMe 2.0, iOS 3.1.x
+  cp "$GUEST/cydiaui.dylib" "$R/cydiaui.guest"                  # Cydia's pre-iOS 7 button, iOS 3-6
   if [ -f "$GUEST/tlsshim.dylib" ]; then cp "$GUEST/tlsshim.dylib" "$R/tlsshim.guest"; else rm -f "$R/tlsshim.guest"; fi
   if [ -f "$GUEST/tlsshim.armv6.dylib" ]; then cp "$GUEST/tlsshim.armv6.dylib" "$R/tlsshim-armv6.guest"; else rm -f "$R/tlsshim-armv6.guest"; fi
 else

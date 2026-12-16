@@ -5,6 +5,6 @@ install-name: /usr/lib/libobjc.A.dylib
 current-version: 228
 exports:
   - targets: [ armv7-ios ]
-    symbols: [ _objc_getClass, _sel_registerName, _class_getInstanceMethod, _method_getImplementation,
+    symbols: [ _objc_getClass, _sel_registerName, _class_getInstanceMethod, _class_getClassMethod, _method_getImplementation,
                _method_setImplementation, _objc_msgSend, _objc_autoreleasePoolPush, _objc_autoreleasePoolPop ]
 ...

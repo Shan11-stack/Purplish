@@ -29,6 +29,17 @@ xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdl
   -install_name /usr/lib/purplish/jbme.dylib "$o6/jbme.o" -L"$here" -lSystem -lobjc -Wl,-undefined,dynamic_lookup \
   -o "$out/jbme.armv6.dylib" 2>/dev/null
 python3 "$here/armv6fix.py" bin "$out/jbme.armv6.dylib"
+# cydiaui.dylib: Cydia's pre-iOS 7 install button and 1x logo on iOS 3-6 (see cydiaui.c). Fat armv6 + armv7: iOS 3.1.x
+# armv6 boards and armv7 devices share one file.
+xcrun -sdk iphoneos clang -target armv6-apple-ios3.0 -isysroot /dev/null -mno-thumb -ffixed-r9 -O1 -w -fno-stack-protector \
+  -c "$here/cydiaui.c" -o "$o6/cydiaui.o"
+python3 "$here/armv6fix.py" obj "$o6/cydiaui.o"
+xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -dynamiclib \
+  -install_name /usr/lib/purplish/cydiaui.dylib "$o6/cydiaui.o" -L"$here" -lSystem -lobjc -o "$o6/cydiaui.armv6.dylib"
+python3 "$here/armv6fix.py" bin "$o6/cydiaui.armv6.dylib"
+xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -mno-thumb -O1 -w -dynamiclib \
+  -install_name /usr/lib/purplish/cydiaui.dylib "$here/cydiaui.c" -L"$here" -lSystem -lobjc -o "$o6/cydiaui.armv7.dylib"
+lipo -create "$o6/cydiaui.armv6.dylib" "$o6/cydiaui.armv7.dylib" -output "$out/cydiaui.dylib"
 rm -r "$o6"
 # appcompat.dylib: per-app fixes, inserted into user apps (see appcompat.c)
 xcrun -sdk iphoneos clang -target armv7-apple-ios5.0 -isysroot /dev/null -nostdlib -mno-thumb -O1 -w -dynamiclib \
@@ -83,3 +94,4 @@ ldid -S "$out/appcompat.dylib"
 [ ! -f "$out/tlsshim.armv6.dylib" ] || ldid -S "$out/tlsshim.armv6.dylib"
 ldid -S "$out/jbme.dylib"
 ldid -S "$out/jbme.armv6.dylib"
+ldid -S "$out/cydiaui.dylib"

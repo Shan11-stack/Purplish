@@ -668,6 +668,22 @@ static void seed_jbme(const std::string& ov, NSString* res) {
     set_exec_rule(kJbmeSbRule, true);
 }
 
+// Cydia's pre-iOS 7 install button and 1x home logo on iOS 3-6 (apprt/ios/guest/cydiaui.c, fat armv6 + armv7): in
+// Cydia only, so it needs no Substrate. Seeded every boot; the rule is set or cleared every boot like the others.
+static const char* const kCydiaUiRule = "/Applications/Cydia.app/Cydia:DYLD_INSERT_LIBRARIES=/usr/lib/purplish/cydiaui.dylib";
+static void seed_cydia_ui(const std::string& ov) {
+    std::string dylib = guest_resource(@"cydiaui");
+    if (dylib.empty()) { LOG("no cydiaui.dylib in this build: Cydia keeps its iOS 7 install button"); return; }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(ov + "/usr/lib/purplish", ec);
+    if (!fs::copy_file(dylib, ov + "/usr/lib/purplish/cydiaui.dylib", fs::copy_options::overwrite_existing, ec)) {
+        LOG("cydiaui: seed failed (%s)", ec.message().c_str());
+        return;
+    }
+    set_exec_rule(kCydiaUiRule, true);
+}
+
 static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     // App installs (appinstalld + the App Store path) are tested on iOS 3, 4, 5 and 6; other versions boot without them.
     // The per-app fixes (appcompat.dylib) are iOS 6 only.
@@ -675,7 +691,9 @@ static bool seed_app_installer(const std::string& pkg, const std::string& ov) {
     set_exec_rule(kTlsShimRule, false);
     set_exec_rule(kJbmeRule, false);
     set_exec_rule(kJbmeSbRule, false);
+    set_exec_rule(kCydiaUiRule, false);
     std::string om = os_major();
+    if (om == "3" || om == "4" || om == "5" || om == "6") seed_cydia_ui(ov);
     // armv6 guest (iPod touch 2G, iPhone/3G): tlsshim and the iOS 4 jbme are armv7 only, so dyld would kill what they
     // are put in (iOS 3.1.x gets the armv6 jbme).
     const bool armv6 = ipa_macho_armv6_only(pkg + "/rootfs/usr/sbin/syslogd");
