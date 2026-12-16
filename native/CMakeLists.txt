@@ -89,6 +89,7 @@ ios_user_target(ios-user
     net/net.cpp
     net/wifi.cpp
     net/prefs.cpp
+    net/apptapp.cpp
     net/weather.mm net/stocks.mm net/maps.mm net/places.mm net/knowledge.mm net/siri.mm
     # display (gfx/, host/) and input (hid/)
     gfx/surface.cpp

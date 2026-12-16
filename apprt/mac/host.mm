@@ -737,6 +737,11 @@ static std::mutex g_jb_mu;
 static std::string g_jb_error;
 static std::string jailbreak_flag(void) { return state_dir() + "/.jailbreak"; }
 static std::string bootstrap_path(void) { return g_base + "/cydia-bootstrap.tar.gz"; }
+// iPhone OS 1.x: AppTapp Installer instead of Cydia (ipsw::installer_ios1). Its zip sits in the stand-in AppTapp
+// repository's folder (native/net/apptapp.h), which serves it as Installer's own package.
+static std::string apptapp_dir(void) { return g_base + "/apptapp"; }
+static std::string installer_path(void) { return apptapp_dir() + "/Installer-2.63.zip"; }
+static bool installer_profile(void) { return profile_name().rfind("ios1.", 0) == 0; }
 static void jb_fail(const std::string& e) {
     { std::lock_guard<std::mutex> lk(g_jb_mu); g_jb_error = e; }
     g_jb_state = JB_FAILED;
@@ -745,10 +750,19 @@ static void jb_fail(const std::string& e) {
 
 static void jailbreak_overlay_now(void) {
     std::lock_guard<std::mutex> elk(g_erase_mu);
-    if (!g_boot_ov.empty()) ipsw::repair_setuid_marks(bootstrap_path(), g_boot_ov);
+    const bool inst = installer_profile();
+    if (!g_boot_ov.empty() && !inst) ipsw::repair_setuid_marks(bootstrap_path(), g_boot_ov);
     if (g_boot_ov.empty() || access(jailbreak_flag().c_str(), F_OK) != 0) return;
     g_jb_state = JB_INSTALLING;
     double t = now_s();
+    if (inst) {
+        auto r = ipsw::install_installer(installer_path(), g_boot_ov);
+        unlink(jailbreak_flag().c_str());
+        if (!r.ok) { jb_fail(r.error); return; }
+        g_jb_state = JB_DONE;
+        LOG("Jailbroken in %.1f s: Installer.app (%llu files)", now_s() - t, (unsigned long long)r.files);
+        return;
+    }
     ipsw::JailbreakOptions o;
     o.tarball = bootstrap_path(); o.rootfs = g_boot_pkg + "/rootfs"; o.overlay = g_boot_ov;
     o.progress = [](uint64_t d, uint64_t n) { g_jb_progress = n ? (double)d / n : 0; };
@@ -775,10 +789,14 @@ extern "C" void purplish_jailbreak(void) {
     g_jb_progress = 0;
     std::thread([] {
         pthread_setname_np("jailbreak");
-        std::string err, dst = bootstrap_path();
+        const bool inst = installer_profile();
+        std::string err, dst = inst ? installer_path() : bootstrap_path();
         std::error_code ec;
         std::filesystem::create_directories(state_dir(), ec);
-        if (!ipsw::fetch_bootstrap(ipsw::cydia_bootstrap_ios6(), env_or("PURPLISH_BOOTSTRAP", ""), dst,
+        if (inst) std::filesystem::create_directories(apptapp_dir(), ec);
+        const char* what = inst ? "Installer" : "Cydia";
+        if (!ipsw::fetch_bootstrap(inst ? ipsw::installer_ios1() : ipsw::cydia_bootstrap_ios6(),
+                                   env_or(inst ? "PURPLISH_INSTALLER" : "PURPLISH_BOOTSTRAP", ""), dst,
                                    [](uint64_t d, uint64_t n) { g_jb_progress = n ? (double)d / n : 0; return true; }, &err)) {
             jb_fail(err);
             return;
@@ -786,10 +804,10 @@ extern "C" void purplish_jailbreak(void) {
         touch_file(jailbreak_flag());
         g_jb_state = JB_PENDING;
         int ph = g_ui_phase.load();
-        if (g_boot_ov.empty()) { LOG("Jailbreak: Cydia is installed when iOS starts"); return; }
+        if (g_boot_ov.empty()) { LOG("Jailbreak: %s is installed when iOS starts", what); return; }
         if (ph == UI_OFF) { jailbreak_overlay_now(); return; }
-        if ((ph == UI_BOOTING || ph == UI_PRIMING) && ios_user_request_reboot(0)) LOG("Jailbreak: restarting iOS to install Cydia");
-        else LOG("Jailbreak: Cydia is installed when iOS next starts");
+        if ((ph == UI_BOOTING || ph == UI_PRIMING) && ios_user_request_reboot(0)) LOG("Jailbreak: restarting iOS to install %s", what);
+        else LOG("Jailbreak: %s is installed when iOS next starts", what);
     }).detach();
 }
 
@@ -964,6 +982,7 @@ extern "C" void purplish_host_launch(void) {
     if (const char* sd = getenv("PURPLISH_STATE_DIR"); sd && *sd) g_base = sd;
     std::error_code ec;
     std::filesystem::create_directories(g_base, ec);
+    setenv("PURPLISH_APPTAPP_DIR", apptapp_dir().c_str(), 0);   // stand-in AppTapp repository (iPhone OS 1.x Installer)
     // purplish.env first: it may say where the log goes (PURPLISH_LOG=- keeps the terminal's stderr).
     std::vector<std::string> envlines;
     if (FILE* f = fopen((g_base + "/purplish.env").c_str(), "r")) {

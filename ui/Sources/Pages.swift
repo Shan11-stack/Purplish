@@ -298,13 +298,16 @@ struct DeviceOptionsSection: View {
     private var wipeBusy: Bool { m.phase == .installing || m.phase == .priming || m.phase == .needRootfs }
     private var erased: Bool { m.eraseQueued || m.erased }
     private var jbBusy: Bool { m.jailbreak == .downloading || m.jailbreak == .installing }
+    /// iPhone OS 1.x gets AppTapp Installer (no Cydia, no Substrate safe mode); the rest the iOS 6 Cydia bootstrap.
+    private var jbInstaller: Bool { m.osVersion.hasPrefix("1.") }
+    private var jbApp: String { jbInstaller ? "Installer" : "Cydia" }
 
     /// Jailbreak progress or failure only; nothing when idle.
     private var footer: String? {
         switch m.jailbreak {
-        case .downloading: return String(format: "Downloading Cydia: %.0f%%", m.jailbreakProgress * 100)
-        case .pending: return up ? "Restarting iOS to install Cydia…" : "Cydia is installed when iOS \(m.osVersion) starts."
-        case .installing: return String(format: "Installing Cydia: %.0f%%", m.jailbreakProgress * 100)
+        case .downloading: return String(format: "Downloading \(jbApp): %.0f%%", m.jailbreakProgress * 100)
+        case .pending: return up ? "Restarting iOS to install \(jbApp)…" : "\(jbApp) is installed when iOS \(m.osVersion) starts."
+        case .installing: return String(format: "Installing \(jbApp): %.0f%%", m.jailbreakProgress * 100)
         case .failed: return "Jailbreak failed: \(m.jailbreakError)"
         case .done where m.safeModeQueued:
             return up ? "Restarting iOS in Safe Mode…" : "SpringBoard starts without tweaks the next time iOS \(m.osVersion) starts."
@@ -378,7 +381,7 @@ struct DeviceOptionsSection: View {
                 }
             }
             .disabled(!(m.jailbreak == .none || m.jailbreak == .failed))
-            if m.jailbreak == .done {
+            if m.jailbreak == .done && !jbInstaller {
                 Button { if !m.safeModeQueued { confirmSafe = true } } label: {
                     HStack {
                         Label("Restart in Safe Mode", systemImage: "shield.lefthalf.filled").opacity(m.safeModeQueued ? 0.4 : 1)
@@ -446,7 +449,7 @@ struct DeviceOptionsSection: View {
             Button("Jailbreak") { m.startJailbreak() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Purplish downloads Cydia (8 MB) and installs it in iOS \(m.osVersion)." + (up ? " iOS restarts to finish." : ""))
+            Text("Purplish downloads \(jbInstaller ? "AppTapp Installer (137 KB)" : "Cydia (8 MB)") and installs it in iOS \(m.osVersion)." + (up ? " iOS restarts to finish." : ""))
         }
     }
 }
@@ -496,9 +499,9 @@ extension DeviceOptionsSection {
             else { Button(m.jailbreak == .failed ? "Try Again…" : "Jailbreak…") { confirmJB = true }.disabled(m.jailbreak == .pending) }
         } label: {
             Text("Jailbreak")
-            Text("Installs Cydia (8 MB download) in iOS \(m.osVersion).")
+            Text(jbInstaller ? "Installs AppTapp Installer (137 KB download) in iOS \(m.osVersion)." : "Installs Cydia (8 MB download) in iOS \(m.osVersion).")
         }
-        if m.jailbreak == .done {
+        if m.jailbreak == .done && !jbInstaller {
             LabeledContent {
                 Button(m.safeModeQueued ? "Queued" : "Restart…") { confirmSafe = true }.disabled(m.safeModeQueued)
             } label: {

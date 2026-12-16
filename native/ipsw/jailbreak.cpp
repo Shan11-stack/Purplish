@@ -252,7 +252,54 @@ void repair_setuid_marks(const std::string& tarball, const std::string& overlay)
 
 bool overlay_jailbroken(const std::string& overlay) {
     struct stat st;
-    return lstat((overlay + "/Applications/Cydia.app/Info.plist").c_str(), &st) == 0;
+    return lstat((overlay + "/Applications/Cydia.app/Info.plist").c_str(), &st) == 0 ||
+           lstat((overlay + "/Applications/Installer.app/Info.plist").c_str(), &st) == 0;
+}
+
+const Bootstrap& installer_ios1() {
+    static const Bootstrap b = {
+        "https://web.archive.org/web/20071018092344id_/http://iphone.nullriver.com/zips/Installer-2.63.zip",
+        "b4b78639bbe747bb184c804852a70b3c06d0d275b269cacc9ab32d6405e26d85",
+        137142,
+    };
+    return b;
+}
+
+bool installer_ios(const std::string& v) { return v.size() >= 2 && v[0] == '1' && v[1] == '.'; }
+
+JailbreakResult install_installer(const std::string& zip, const std::string& overlay) {
+    JailbreakResult r;
+    struct stat st;
+    if (stat(overlay.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) { r.error = "no overlay at " + overlay; return r; }
+    Zip z;
+    if (!z.open(zip, &r.error)) return r;
+    const std::string apps = overlay + "/Applications";
+    mkdir(apps.c_str(), 0755);
+    for (const auto& e : z.entries()) {
+        const std::string& n = e.name;
+        if (n.compare(0, 14, "Installer.app/") != 0 || n.find("..") != std::string::npos) { r.skipped++; continue; }
+        std::string dest = apps + "/" + n;
+        if (n.back() == '/') {
+            if (mkdir(dest.c_str(), 0755) != 0 && errno != EEXIST) r.errors++;
+            else r.dirs++;
+            continue;
+        }
+        std::string err;
+        if (!z.extract(e, dest, nullptr, &err)) { r.error = "Installer: " + n + ": " + err; return r; }
+        // The zip keeps no modes we read: the Mach-O files (Installer, ditto, the Safari plugin) are executable.
+        bool exe = false;
+        if (FILE* f = fopen(dest.c_str(), "rb")) {
+            uint32_t magic = 0;
+            exe = fread(&magic, 4, 1, f) == 1 && (magic == 0xfeedface || magic == 0xcefaedfe);
+            fclose(f);
+        }
+        chmod(dest.c_str(), exe ? 0755 : 0644);
+        r.files++;
+        r.bytes += e.usize;
+    }
+    if (!overlay_jailbroken(overlay)) { r.error = "Installer: no Installer.app in " + zip; return r; }
+    r.ok = true;
+    return r;
 }
 
 bool queue_substrate_safe_mode(const std::string& overlay) {

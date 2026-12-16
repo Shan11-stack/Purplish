@@ -3,6 +3,7 @@
 #include "net/net.h"
 #include "net/weather.h"
 #include "net/siri.h"
+#include "net/apptapp.h"
 #include "kern/abi64.h"
 
 #include <fcntl.h>
@@ -875,6 +876,12 @@ void rewrite_connect(void* sa, unsigned len) {
         be = htonl(0x7f000001);
         memcpy(p + 4, &be, 4);
         p[2] = (uint8_t)(port >> 8);
+        p[3] = (uint8_t)port;    } else if (ntohl(be) == apptapp::kAddr) {   // Installer.app's AppTapp repository -> the stand-in (apptapp.h)
+        uint16_t port = apptapp::port();
+        if (!port) return;
+        be = htonl(0x7f000001);
+        memcpy(p + 4, &be, 4);
+        p[2] = (uint8_t)(port >> 8);
         p[3] = (uint8_t)port;
     }
 }
@@ -992,12 +999,20 @@ uint16_t port() { return 0; }   // no in-process server off Apple hosts (siri.mm
 #endif
 }  // namespace siri
 
+namespace apptapp {
+bool is_host(const std::string& n) { return n == "iphone.nullriver.com" || n == "www.iphone.nullriver.com"; }
+bool enabled() {
+    static const bool on = env_flag("PURPLISH_APPTAPP", "IOSUSER_APPTAPP", true);
+    return on;
+}
+}  // namespace apptapp
+
 size_t dns_reply(int pid, uint8_t* p, size_t n, size_t cap, const void* from, unsigned fromlen) {
     if (!enabled() || !from || fromlen < 8 || n < 12) return n;
     const uint8_t* sa = (const uint8_t*)from;
     if ((sa[1] != AF_INET && sa[1] != AF_INET6) || be16(sa + 2) != 53) return n;
-    const bool lg = log_on(), blk = block_updates(), wx = weather::enabled(), sr = siri::enabled();
-    if (!lg && !blk && !wx && !sr) return n;
+    const bool lg = log_on(), blk = block_updates(), wx = weather::enabled(), sr = siri::enabled(), at = apptapp::enabled();
+    if (!lg && !blk && !wx && !sr && !at) return n;
     if (!(p[2] & 0x80) || be16(p + 4) != 1) return n;   // an answer with one question
     std::string name;
     size_t q = dns_name(p, n, 12, &name);
@@ -1012,12 +1027,13 @@ size_t dns_reply(int pid, uint8_t* p, size_t n, size_t cap, const void* from, un
         if (lg || c <= 3) fprintf(stderr, "[net] dns %d %s type %u -> NXDOMAIN (update host blocked, %llu so far)\n", pid, name.c_str(), qtype, (unsigned long long)c);
         return qend;
     }
-    // Dead hosts with a stand-in: Weather's YQL (and Stocks, Maps), Siri's ACE host.
+    // Dead hosts with a stand-in: Weather's YQL (and Stocks, Maps), Siri's ACE host, Installer.app's AppTapp repository.
     uint32_t standin = 0;
     const char* what = nullptr;
     if ((qtype == 1 || qtype == 28) && be16(p + q + 2) == 1) {
         if (wx && weather::is_host(name) && weather::port()) standin = weather::kAddr, what = "weather";
         else if (sr && siri::is_host(name) && siri::port()) standin = siri::kAddr, what = "siri";
+        else if (at && apptapp::is_host(name) && apptapp::port()) standin = apptapp::kAddr, what = "apptapp";
     }
     if (standin) {
         // A -> the stand-in address, AAAA -> no records (NOERROR), whatever the real server said (NXDOMAIN

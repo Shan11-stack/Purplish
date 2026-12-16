@@ -136,7 +136,14 @@ struct JailbreakOptions {
 struct JailbreakResult { bool ok = false; std::string error; uint64_t files = 0, dirs = 0, symlinks = 0, skipped = 0, errors = 0, bytes = 0; };
 // iOS must be down (the emulator caches the overlay). Never writes into rootfs.
 JailbreakResult install_bootstrap(const JailbreakOptions& o);
-bool overlay_jailbroken(const std::string& overlay);   // Cydia.app is in the overlay
+bool overlay_jailbroken(const std::string& overlay);   // Cydia.app or (iPhone OS 1.x) Installer.app is in the overlay
+// iPhone OS 1.x: no Cydia (it needs 1.1.x+ UIKit); the jailbreak of the day put AppTapp Installer in /Applications
+// (Nullriver's Mac/Windows AppTapp tool, Jul-Oct 2007). Installer 2.63 (Sep 2007), Wayback copy of
+// iphone.nullriver.com/zips/Installer-2.63.zip; its repository is the host's stand-in (native/net/apptapp.h).
+const Bootstrap& installer_ios1();
+bool installer_ios(const std::string& product_version);   // product version 1.x
+// Unzip Installer.app (zip: a fetched, verified installer_ios1()) into <overlay>/Applications. iOS must be down.
+JailbreakResult install_installer(const std::string& zip, const std::string& overlay);
 // Overlays unpacked before the set-user-ID marks existed: mark the bootstrap's setuid files (login, su, cydo)
 // that the host stripped. Once per overlay (<overlay>/.ios-user-suid-bootstrap); iOS must be down.
 void repair_setuid_marks(const std::string& tarball, const std::string& overlay);

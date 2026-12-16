@@ -6,7 +6,6 @@
 // AF_INET/AF_INET6 are host sockets too (the host is Darwin: same sockaddr layouts, sockopt numbers
 // and errno); the guest's own address (en0, net/) is mapped to the host's on bind/connect and back
 // on getsockname. PF_ROUTE and PF_SYSTEM are emulated in net/.
-#include "profile/profile.h"
 #include <poll.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -27,6 +26,7 @@
 #include "kern/hostio.h"
 #include "kern/guest_abi.h"
 #include "net/net.h"
+#include "profile/profile.h"
 
 namespace kern {
 bool host_sockinfo(int hfd, uint64_t* so, uint64_t* conn);   // kern/host_sockinfo.cpp
@@ -166,6 +166,14 @@ Ret sys_bind(Kernel& k, const uint32_t* a) {
             if (const char* e = getenv("PURPLISH_SSH_PORT"); e && atoi(e) > 0 && atoi(e) < 65536) hp = atoi(e);
             *port = htons((uint16_t)hp);
             fprintf(stderr, "[net] %d bind: guest port 22 -> host port %d\n", k.task().pid, hp);
+        } else if (ntohs(*port) == 5353 && profile::os().version[0] == '1' && profile::os().version[1] == '.') {
+            // mDNS: the host's own mDNSResponder holds 5353 with SO_REUSEPORT, and a unicast datagram to a port
+            // shared that way reaches one socket only, the host's. iPhone OS 1.x mDNSResponder sends its unicast
+            // DNS queries from this socket, so no answer came back and no host name resolved (Safari "can't find
+            // the server"). On a phone the guest owns 5353; here it takes a free host port (1.x only: 2.0+ send
+            // unicast DNS from their own port and keep multicast mDNS on the shared one).
+            *port = 0;
+            fprintf(stderr, "[net] %d bind: guest port 5353 (mDNS) -> a free host port\n", k.task().pid);
         }
     }
     int r = hostio::bind(s, (sockaddr*)&sa, l);

@@ -5,6 +5,16 @@
 #include <cstdlib>
 
 int main(int argc, char** argv) {
+    // ipsw2root --installer <overlay> [Installer-2.63.zip|url]: the app's Jailbreak option on iPhone OS 1.x
+    // (AppTapp Installer into /Applications; the zip is kept next to the overlay).
+    if (argc >= 3 && !strcmp(argv[1], "--installer")) {
+        std::string dest = std::string(argv[2]) + "/../Installer-2.63.zip", err;
+        if (!ipsw::fetch_bootstrap(ipsw::installer_ios1(), argc > 3 ? argv[3] : "", dest, nullptr, &err)) { fprintf(stderr, "FAILED: %s\n", err.c_str()); return 1; }
+        auto r = ipsw::install_installer(dest, argv[2]);
+        printf("%s: files %llu dirs %llu%s%s\n", r.ok ? "ok" : "FAILED", (unsigned long long)r.files, (unsigned long long)r.dirs,
+               r.error.empty() ? "" : ": ", r.error.c_str());
+        return r.ok ? 0 : 1;
+    }
     // ipsw2root --jailbreak <rootfs> <overlay> [bootstrap.tar.gz|url]: the app's Jailbreak option, on the Mac.
     if (argc >= 4 && !strcmp(argv[1], "--jailbreak")) {
         const auto& b = ipsw::cydia_bootstrap_ios6();
