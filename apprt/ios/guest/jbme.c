@@ -172,6 +172,7 @@ static id bar;               // its SBDownloadingProgressBar (the icon's own _pr
 static float shown;          // what the bar shows: eases toward the real progress, a download's pace
 static int phase;            // 0 loading, 1 installing, 2 done (swap), 3 failed
 static int had_art;
+static int home_ticks;       // ticks the Home screen has shown (no app in front) since the download began
 static CFTypeRef timer;
 static IMP super_image;
 
@@ -245,6 +246,28 @@ static void finish(void) {
     icon = 0; bar = 0;
 }
 
+static BOOL responds(id o, const char* sel) {
+    return o && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(o, sel_registerName("respondsToSelector:"), sel_registerName(sel));
+}
+static void turn_to_icon(void) {
+    id app = msg0((id)objc_getClass("UIApplication"), "sharedApplication");
+    id ctl = msg0((id)objc_getClass("SBIconController"), "sharedInstance");
+    if (!responds(app, "_accessibilityFrontMostApplication") || !responds(ctl, "listContainingIcon:") ||
+        !responds(ctl, "indexOfIconList:") || !responds(ctl, "currentIconListIndex") ||
+        !responds(ctl, "scrollToIconListAtIndex:animate:")) { home_ticks = 25; return; }
+    if (msg0(app, "_accessibilityFrontMostApplication")) { home_ticks = 0; return; }   // an app (Safari) is still in front
+    if (++home_ticks < 5) return;
+    id list = objc_msgSend(ctl, sel_registerName("listContainingIcon:"), icon);
+    if (!list) return;
+    int want = ((int (*)(id, SEL, id))objc_msgSend)(ctl, sel_registerName("indexOfIconList:"), list);
+    int now = ((int (*)(id, SEL))objc_msgSend)(ctl, sel_registerName("currentIconListIndex"));
+    if (want < 0 || want > 64 || want == now) return;   // NSNotFound: not on an icon page (the dock)
+    ((void (*)(id, SEL, int, BOOL))objc_msgSend)(ctl, sel_registerName("scrollToIconListAtIndex:animate:"), want, 1);
+    char line[96];
+    snprintf(line, sizeof line, "[jbme] Home screen page %d -> %d (Cydia's)\n", now, want);
+    say(line);
+}
+
 static void tick(CFTypeRef t, void* info) {
     if (!icon) return;
     int pm = 0;
@@ -282,6 +305,10 @@ static void tick(CFTypeRef t, void* info) {
         int fd = open("/var/mobile/Media/Purplish/inbox/jbme-go", 0x601, 0644);
         if (fd >= 0) close(fd);
     }
+    // The icon was added while Safari was still in front, so SpringBoard's scrollToList did not stick (closing Safari
+    // brings back the page it was opened from): once the Home screen has shown for half a second, turn to the page
+    // Cydia landed on, as an App Store download does. Checked for two seconds, then left to the user.
+    if (home_ticks < 25) turn_to_icon();
     if (!had_art && has_art()) { had_art = 1; msg0(icon, "reloadIconImage"); }
     if (phase == 2 && shown >= 0.97f) finish();
 }
@@ -302,7 +329,7 @@ static void start(CFTypeRef center, void* observer, CFTypeRef name, const void* 
         objc_registerClassPair(k);
     }
     if (!k) { say("[jbme] no SBDownloadingIcon in this SpringBoard\n"); return; }
-    phase = 0; shown = 0; had_art = has_art();
+    phase = 0; shown = 0; home_ticks = 0; had_art = has_art();
     icon = objc_msgSend(msg0((id)k, "alloc"), sel_registerName("initWithLeafIdentifier:"), str(kLeaf));
     objc_msgSend(icon, sel_registerName("setApplicationBundleID:"), str(kCydia));
     id model = msg0((id)objc_getClass("SBIconModel"), "sharedInstance");
