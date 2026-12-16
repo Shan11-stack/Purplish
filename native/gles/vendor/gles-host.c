@@ -393,9 +393,19 @@ static inline bool gles_budget_ok(uint64_t old, uint64_t new)
  * Grow-and-keep scratch of at least n bytes in *buf, or NULL past
  * GLES_MAX_SCRATCH: a guest size never decides a host allocation unchecked.
  */
+/* Scratch over this size is given back after GLES_SCRATCH_IDLE_US unused (gles_scratch_sweep): one big texture
+ * load (a 4096x2048 RGBA atlas is 32 MiB) otherwise pinned txbuf / decbuf / zerobuf at that size for the life of
+ * every context, suspended apps' included. Streaming uploads reuse it every frame and never go idle. */
+#define GLES_SCRATCH_KEEP     ((size_t)1 << 20)
+#define GLES_SCRATCH_IDLE_US  ((int64_t)3000000)
+static int64_t gles_scratch_now;   /* g_get_monotonic_time at the start of this call (gles_scratch_sweep) */
+static int64_t gles_scratch_big_now; /* set by gles_scratch, stamped on the current context by gles_scratch_note */
+
 static void *gles_scratch(void *buf, size_t *size, size_t n, const char *who)
 {
     void **p = buf;
+
+    if (n > GLES_SCRATCH_KEEP) gles_scratch_big_now = gles_scratch_now ? gles_scratch_now : 1;
 
     if (n > GLES_MAX_SCRATCH) {
         if (gles_refuse("cap:%s", who)) {
@@ -674,6 +684,9 @@ typedef struct {
      * decode reads one while writing the other. */
     uint8_t *decbuf;
     size_t decbuf_size;
+    /* ios-user: when this context last needed scratch over GLES_SCRATCH_KEEP (g_get_monotonic_time, us); the
+     * sweep in gles_host_call gives such scratch back once it has sat unused for GLES_SCRATCH_IDLE_US. */
+    int64_t scratch_big_t;
 
     /* Buffer objects: name -> GLESBuffer. Created lazily; a title that uses no
      * VBOs never allocates it. The two bindings are resolved pointers rather
@@ -11555,6 +11568,66 @@ void gles_host_reset(void)
 #endif
 }
 
+/* Give back scratch over GLES_SCRATCH_KEEP that a context has not needed for GLES_SCRATCH_IDLE_US. Under gles_mu,
+ * before the call is served (no scratch pointer is held across calls); the scan runs about once a second. */
+static void gles_scratch_trim_one(void **p, size_t *size, uint64_t *freed)
+{
+    if (*size > GLES_SCRATCH_KEEP) {
+        g_free(*p);
+        *p = NULL;
+        *freed += *size;
+        *size = 0;
+    }
+}
+
+static void gles_scratch_trim(GLESHost *h, uint64_t *freed)
+{
+    if (!h->scratch_big_t || gles_scratch_now - h->scratch_big_t < GLES_SCRATCH_IDLE_US) return;
+    h->scratch_big_t = 0;
+    gles_scratch_trim_one((void **)&h->txbuf, &h->txbuf_size, freed);
+    gles_scratch_trim_one((void **)&h->zerobuf, &h->zerobuf_size, freed);
+    gles_scratch_trim_one((void **)&h->decbuf, &h->decbuf_size, freed);
+    gles_scratch_trim_one((void **)&h->ibuf, &h->ibuf_size, freed);
+    gles_scratch_trim_one((void **)&h->skin, &h->skin_size, freed);
+    for (unsigned i = 0; i < GLES_MAX_TEXUNITS; i++) {
+        gles_scratch_trim_one((void **)&h->texcoord[i].buf, &h->texcoord[i].buf_size, freed);
+        gles_scratch_trim_one((void **)&h->texcoord[i].fbuf, &h->texcoord[i].fbuf_size, freed);
+    }
+    for (unsigned i = 0; i < GLES_MAX_ATTRIBS; i++) {
+        gles_scratch_trim_one((void **)&h->attr[i].buf, &h->attr[i].buf_size, freed);
+        gles_scratch_trim_one((void **)&h->attr[i].fbuf, &h->attr[i].fbuf_size, freed);
+    }
+}
+
+/* Before a call: stamp the previous call's big-scratch use on its context, then (once a second) trim every
+ * context's idle scratch. */
+static void gles_scratch_sweep(GLESHost *prev)
+{
+    gles_scratch_now = g_get_monotonic_time();
+    if (gles_scratch_big_now) {
+        prev->scratch_big_t = gles_scratch_big_now;
+        gles_scratch_big_now = 0;
+    }
+    static int64_t last;
+    if (gles_scratch_now - last < 1000000) return;
+    last = gles_scratch_now;
+    uint64_t freed = 0;
+    gles_scratch_trim(&gh_legacy, &freed);
+#if !defined(GLES_HOST_EAGL) || defined(GLES_HOST_ANGLE)
+    if (gles_contexts) {
+        GHashTableIter it;
+        gpointer k, v;
+        g_hash_table_iter_init(&it, gles_contexts);
+        while (g_hash_table_iter_next(&it, &k, &v)) gles_scratch_trim((GLESHost *)v, &freed);
+    }
+#endif
+    static unsigned logged;
+    if (freed && logged < 20) {
+        logged++;
+        fprintf(stderr, "[gles-mem] idle GL scratch given back: %" PRIu64 " KiB\n", freed >> 10);
+    }
+}
+
 #ifdef GLES_HOST_WEBGL
 /* The browser build times every request (gles-host-webgl.c.inc, gles_webgl_stat_call). */
 int64_t gles_host_call_body(CPUState *cpu, uint32_t slot, uint32_t ctx, uint32_t argc, const uint32_t *a);
@@ -11755,6 +11828,7 @@ int64_t gles_host_call(CPUState *cpu, uint32_t slot, uint32_t ctx,
         gles_refuse("context:unknown");
         return -1;
     }
+    gles_scratch_sweep(gh_current);
     gh_current = state ? state : &gh_legacy;
 #endif
     gles_read_switches();
