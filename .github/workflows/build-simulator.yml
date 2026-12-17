@@ -1,0 +1,41 @@
+name: Build Purplish Simulator
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build deps
+        run: brew install cmake ninja boost glib ldid
+      - name: Print Xcode version
+        run: xcodebuild -version && xcodebuild -showsdks | grep -i simulator
+      - name: Fetch external sources
+        run: |
+          ls external-sources/
+          if [ ! -d external-sources/dynarmic/src ]; then ./tools/fetch-external-sources.sh || true; fi
+          ls external-sources/
+      - name: Build simulator app
+        env:
+          BUILD: ${{ runner.temp }}/purplish-sim-build
+        run: |
+          set -e
+          SDK=iphonesimulator zsh apprt/ios/core.sh "$BUILD" 17.0
+          cmake -G Xcode -S apprt/ios -B "$BUILD/app/xcode" -DCMAKE_OSX_SYSROOT=iphonesimulator -DEMU_BUILD="$BUILD" -DBUNDLE_ID=dev.purplish.emu.sim -DTROLLSTORE=ON
+          xcodebuild -project "$BUILD/app/xcode/PurplishApp.xcodeproj" -target Purplish -configuration Release -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build > "$BUILD/app/xcodebuild.log" 2>&1 || { grep -E "error" "$BUILD/app/xcodebuild.log" | head -40; tail -50 "$BUILD/app/xcodebuild.log"; exit 1; }
+          APP="$BUILD/app/xcode/Release-iphonesimulator/Purplish.app"
+          codesign --force --sign - "$APP" 2>/dev/null || true
+          cd "$(dirname "$APP")" && zip -qr "$RUNNER_TEMP/Purplish-simulator.zip" Purplish.app
+          ls -lh "$RUNNER_TEMP/Purplish-simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Purplish-simulator
+          path: ${{ runner.temp }}/Purplish-simulator.zip
+          if-no-files-found: error
+          retention-days: 14
