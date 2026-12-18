@@ -8,10 +8,18 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - name: Checkout with submodules
+      - name: Checkout without submodules
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
+      - name: Init submodules (dynarmic gitlink ae6f974 missing upstream, use purplish branch head)
+        run: |
+          set -e
+          git submodule update --init external-sources/StikJIT external-sources/speex external-sources/mbedtls
+          rm -rf external-sources/dynarmic
+          git clone --branch purplish https://github.com/olliemunday/dynarmic.git external-sources/dynarmic
+          git -C external-sources/dynarmic checkout 73242e3741f30229af5c8f1d9f441f7d0657d884
+          ls external-sources/
       - name: Install build deps
         run: brew install cmake ninja boost glib ldid
       - name: Print Xcode version
